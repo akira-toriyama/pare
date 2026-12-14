@@ -44,9 +44,8 @@ without it the release still succeeds and skips only the cask.
 
 ## Task tracking
 
-Work is tracked in the central `projects` furrow board, scoped to this repo.
-From inside this checkout: `furrow next` / `furrow ls`. PRs may carry a
-`SetStatus-task:` footer to move a task's status on open/merge.
+Work is tracked on the furrow board in
+[`akira-toriyama/projects`](https://github.com/akira-toriyama/projects).
 
 ## Fleet-managed files (do not hand-edit here)
 
