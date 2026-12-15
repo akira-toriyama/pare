@@ -59,10 +59,26 @@ last lines is the most useful fallback.
 ## Profiles
 
 A profile preselects the matcher and the `Extent`. The only one today is
-`test` (`TestPattern` + `ExtentBlock`), which keeps the whole failing assertion
-block a test runner prints. A profile only ever changes *which lines are
-selected* — the budget policy above is identical. See the README for the anchor
-set it recognizes.
+`test` (`TestPattern` + `ExtentBlock`), for piping a test runner's output. A
+profile only ever changes *which lines are selected* — the budget policy above
+is identical. `test` changes two things:
+
+- **Structural failure anchors** instead of the generic error-word regex — it
+  keys off `--- FAIL:` / `FAIL` / `panic:` (Go), `: error:` (Swift XCTest /
+  clang), the fail marks `✘` `✗` `●` `✕` `×` (Swift Testing / jest / vitest),
+  `FAILED` / `E ` (pytest), and `file:line:col:` build diagnostics — so ordinary
+  log prose and passing lines don't match. The pattern itself is `TestPattern`
+  in `internal/budget/profile.go`.
+- **Whole assertion block** instead of a fixed `--context` radius — when an
+  anchor matches, pare keeps the contiguous indented body around it (the
+  `Error Trace` / `expected` / `actual` / got-want detail a runner prints),
+  whether it sits below the header (`go test`) or above it (`go test -v`). The
+  passing tests still collapse into `[... N lines omitted ...]`.
+
+Everything else is unchanged: pare still only **selects** verbatim lines (it
+never summarizes, counts, or emits JSON), still honors `--budget-bytes` /
+`--tee`, and still never reads the upstream exit code. An explicit `--match`
+still wins as the matcher; the profile's block behavior applies either way.
 
 ## Non-goals
 

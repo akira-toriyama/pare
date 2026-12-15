@@ -2,8 +2,9 @@
 
 pare is a small, composable **pipe filter** (Go): it reads stdin and writes a
 byte-budget-bounded truncation to stdout, keeping head + tail + error lines with
-context. See [README.md](README.md) for behavior and [docs/algorithm.md](docs/algorithm.md)
-for the budget policy.
+context. `pare --help` is the contract for its behavior (flags, built-in
+pattern, exit codes); [README.md](README.md) says when to use it and points
+there, and [docs/algorithm.md](docs/algorithm.md) holds the budget policy.
 
 ## Layout (dependency rule: cmd → cli → budget/version; budget imports nothing local)
 
