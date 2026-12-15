@@ -17,10 +17,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// pare's exit-code contract (documented in README): 0 ok / 2 usage or
+// pare's exit-code contract (stated to the user in --help): 0 ok / 2 usage or
 // validation / 3 internal or I/O. There is no "upstream failed" code — pare is
 // a filter and never sees the producer's exit status (that is what
-// `set -o pipefail` is for; see the README).
+// `set -o pipefail` is for).
 const (
 	codeOK       = 0
 	codeUsage    = 2
@@ -85,8 +85,18 @@ func newRootCmd() *cobra.Command {
 			"budget, keeping the first lines (head), the last lines (tail), and any lines\n" +
 			"matching error patterns (with surrounding context) — the middle a blind\n" +
 			"`| tail` would throw away. Gaps are shown as `[... N lines omitted ...]`.\n\n" +
+			"Use pare on a log: the output of a build, a test run or a CI job. Do not use\n" +
+			"it on text that is read in full, such as a diff, a file or a `--help` page.\n" +
+			"pare cuts lines from such text, and the reader has to fetch them again.\n\n" +
 			"pare is a filter: it never sees the producer's exit status, so pipe stderr in\n" +
-			"with `2>&1` and use `set -o pipefail` if the upstream exit code matters.",
+			"with `2>&1` and use `set -o pipefail` if the upstream exit code matters.\n\n" +
+			"Without --match and --profile, an error line is a line that matches:\n" +
+			"  " + budget.DefaultPattern + "\n\n" +
+			fmt.Sprintf("Exit codes: %d pare ran, whatever the producer's result was · %d usage (an\n"+
+				"unknown flag, a negative number, an invalid --match regex, an unknown\n"+
+				"--profile) · %d I/O (stdin could not be read, or stdout or the --tee file\n"+
+				"could not be written). An error is one line on stderr; stdout carries only\n"+
+				"the trimmed text.", codeOK, codeUsage, codeInternal),
 		Example: "  # keep a build's errors visible instead of a blind tail\n" +
 			"  npm run build 2>&1 | pare\n\n" +
 			"  # test runs: keep the whole failing assertion block, collapse passes\n" +
@@ -111,7 +121,7 @@ func newRootCmd() *cobra.Command {
 	root.Flags().IntVar(&cfg.head, "head", d.Head, "lines to always keep from the top")
 	root.Flags().IntVar(&cfg.tail, "tail", d.Tail, "lines to always keep from the bottom")
 	root.Flags().IntVar(&cfg.context, "context", d.Context, "lines of context to keep around each matched line")
-	root.Flags().StringArrayVar(&cfg.match, "match", nil, "error-line regex (repeatable); defaults to a built-in error pattern")
+	root.Flags().StringArrayVar(&cfg.match, "match", nil, "error-line regex in RE2 syntax (repeatable); replaces the built-in pattern")
 	root.Flags().StringVar(&cfg.profile, "profile", "", "extraction profile: "+budget.ProfileHelp())
 	root.Flags().StringVar(&cfg.tee, "tee", "", "write the full, untruncated input to this file and reference it in markers")
 

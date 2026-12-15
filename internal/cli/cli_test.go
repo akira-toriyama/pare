@@ -280,6 +280,7 @@ func TestHelp_ReportsBudgetDefaultsAndProfiles(t *testing.T) {
 		fmt.Sprintf("--tail int .*(default %d)", d.Tail),
 		fmt.Sprintf("--context int .*(default %d)", d.Context),
 		"--profile string .*extraction profile: " + budget.ProfileHelp(),
+		"an error line is a line that matches:\n  " + budget.DefaultPattern + "\n",
 	} {
 		// cobra pads flag columns; `.*` in want survives QuoteMeta as a wildcard.
 		re := regexp.MustCompile(strings.ReplaceAll(regexp.QuoteMeta(want), `\.\*`, `.*`))
