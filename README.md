@@ -73,6 +73,11 @@ when to use pare and when not to, every flag with its default, the built-in
 error pattern, the omission marker, the exit codes, and what goes to stdout and
 to stderr.
 
+**Compatibility.** These change only with a new major version: the flags, the exit
+codes, the form of the omission marker, and the split between stdout and stderr. A
+minor version can add a flag or a profile. The built-in error pattern, the default
+budget and which lines a budget keeps can change in any version.
+
 pare has no configuration file. An agent adds `2>&1 | pare` to the command
 whose log it wants trimmed.
 
