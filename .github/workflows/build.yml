@@ -9,15 +9,14 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
-# Least privilege: CI only needs to read the repo (F6 — never run on the default
-# repo-write token).
+# CI only reads the repo, and the default token could write to it.
 permissions:
   contents: read
 
 jobs:
   # Shared Go CI core (build / vet / race-test / module-hygiene / golangci-lint v2),
   # SHA-pinned once in the hub. go.mod is floor-only (no `toolchain` line), so
-  # gotoolchain: local installs the floor and stops a mid-run download (F1). coverage
+  # gotoolchain: local installs the floor and stops a mid-run download. coverage
   # keeps pare's informational func summary.
   ci:
     uses: akira-toriyama/.github/.github/workflows/go-ci.yml@v2
@@ -40,8 +39,7 @@ jobs:
 
   # Repo-specific checks. Docs guard and fuzz are OS-independent (Linux leg only);
   # the smoke runs on every leg so the shipped binary (macOS brew cask) is exercised
-  # on darwin too (F8) — matching the pre-migration matrix, which the core test job
-  # (build + unit tests) doesn't cover.
+  # on darwin too, which the core test job (build + unit tests) doesn't do.
   extras:
     strategy:
       fail-fast: false
@@ -62,7 +60,6 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # README hygiene guard: version-agnostic (F11).
       - name: docs guard
         if: runner.os == 'Linux'
         run: sh scripts/check-docs.sh
@@ -77,7 +74,6 @@ jobs:
           go test -run '^$' -fuzz '^FuzzPare$' -fuzztime 30s ./internal/budget/
           go test -run '^$' -fuzz '^FuzzPareBlockExtent$' -fuzztime 30s ./internal/budget/
 
-      # The checks themselves live in scripts/smoke.sh, shared with check.sh.
       - name: smoke test
         run: |
           go build -o /tmp/pare ./cmd/pare

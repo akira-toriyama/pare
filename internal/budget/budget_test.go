@@ -65,7 +65,6 @@ func TestPare_NoTrailingNewlinePreserved(t *testing.T) {
 
 func TestPare_HeadTailWithMiddleOmitted(t *testing.T) {
 	in := []byte(numbered(100)) // 100 lines, no error matches
-	// Budget large enough for head+tail+marker but not the whole thing.
 	res := Pare(in, Options{BudgetBytes: 120, Head: 2, Tail: 2, Matchers: defaultMatchers(t)})
 	if !res.Truncated {
 		t.Fatalf("expected truncation")
@@ -102,7 +101,6 @@ func TestPare_ErrorLineKeptWithContext(t *testing.T) {
 	if !strings.Contains(out, "boom: fatal error here") {
 		t.Fatalf("error line dropped:\n%s", out)
 	}
-	// context 1 ⇒ the immediate neighbors should be present.
 	if !strings.Contains(out, "noise line 019") || !strings.Contains(out, "noise line 021") {
 		t.Fatalf("context lines dropped:\n%s", out)
 	}
@@ -197,10 +195,8 @@ func TestPare_FloorShrinkUnderTinyBudget(t *testing.T) {
 func TestPare_FloorPassthroughIsNotReportedTruncated(t *testing.T) {
 	// A few but very long lines: head+tail already spans every line, yet the
 	// bytes exceed the budget. The shrink loop bottoms out at the floor and
-	// returns the whole input verbatim — nothing is omitted, so the Result must
-	// NOT claim a truncation (Output byte-identical, OmittedLines 0, Truncated
-	// false). Guards the truncated() flag against the self-contradictory state
-	// where unchanged output was reported as truncated.
+	// returns the whole input verbatim, which the Result used to report as
+	// truncated.
 	in := []byte(strings.Repeat(strings.Repeat("x", 100)+"\n", 4)) // 4 lines × 101 bytes
 	res := Pare(in, Options{BudgetBytes: 50, Head: 15, Tail: 15, Matchers: defaultMatchers(t)})
 	if res.Truncated {
@@ -223,8 +219,7 @@ func TestPare_HeadTailLargerThanInput(t *testing.T) {
 }
 
 func TestPare_OutputNeverExceedsBudgetAboveFloor(t *testing.T) {
-	// Property: for a range of budgets comfortably above the floor, the output
-	// stays within budget.
+	// The budgets stay above the floor, where pare exceeds the budget on purpose.
 	in := []byte(numbered(1000))
 	for _, budget := range []int{200, 500, 1000, 2000, 4000} {
 		res := Pare(in, Options{BudgetBytes: budget, Head: 10, Tail: 10, Context: 2, Matchers: defaultMatchers(t)})
@@ -273,27 +268,23 @@ func TestPare_DefaultPatternMatchesCommonDiagnostics(t *testing.T) {
 }
 
 func TestMergeSpans_PartialOverlapExtends(t *testing.T) {
-	// Two partially-overlapping spans must merge into their union so no spurious
-	// gap (and no stray omission marker) ever splits a kept region. Pins the
-	// extension branch: sp.start <= last.end && sp.end > last.end.
+	// Spans left apart here would put an omission marker inside a kept region.
 	got := mergeSpans([]span{{0, 5}, {4, 9}})
 	if len(got) != 1 || got[0] != (span{0, 9}) {
 		t.Fatalf("partial-overlap spans must merge to their union {0 9}: got %v", got)
 	}
-	// Adjacent (touching) spans also merge — no zero-line gap between them.
+	// Touching spans would produce a marker for zero omitted lines.
 	if got := mergeSpans([]span{{0, 3}, {3, 6}}); len(got) != 1 || got[0] != (span{0, 6}) {
 		t.Fatalf("adjacent spans must merge to {0 6}: got %v", got)
 	}
-	// Disjoint spans stay separate (the branch's else path).
 	if got := mergeSpans([]span{{0, 2}, {5, 7}}); len(got) != 2 {
 		t.Fatalf("disjoint spans must stay separate: got %v", got)
 	}
 }
 
 func TestPare_TrailingGapClosedByMarker(t *testing.T) {
-	// Head>0, Tail=0: everything after the head is a single trailing gap, which
-	// renderPlan must close with an omission marker (the last input line is gone).
-	// Exercises renderPlan's prev < n trailing-gap branch.
+	// With Tail 0 the last gap has no kept line after it, and still needs its
+	// marker: without one the output would read as the end of the log.
 	in := []byte(numbered(200))
 	res := Pare(in, Options{BudgetBytes: 120, Head: 3, Tail: 0, Matchers: defaultMatchers(t)})
 	if !res.Truncated {
@@ -310,8 +301,7 @@ func TestPare_TrailingGapClosedByMarker(t *testing.T) {
 }
 
 func TestPare_OrsAcrossMultipleMatchers(t *testing.T) {
-	// Matchers are OR-ed: a line matched only by the SECOND matcher must still be
-	// kept. Guards against a refactor that consults just the first matcher.
+	// A line matched only by the second matcher.
 	var b strings.Builder
 	for i := 1; i <= 80; i++ {
 		switch i {
@@ -336,8 +326,7 @@ func TestPare_OrsAcrossMultipleMatchers(t *testing.T) {
 }
 
 func TestDefaults_MatchDocumentedValues(t *testing.T) {
-	// README's flag table and docs/algorithm.md quote these numbers; the CLI
-	// seeds its flag defaults from here, so this is the one place they live.
+	// docs/algorithm.md quotes these numbers. Change the two together.
 	d := Defaults()
 	want := Options{BudgetBytes: 8192, Head: 15, Tail: 15, Context: 2, Extent: ExtentLine}
 	if d.BudgetBytes != want.BudgetBytes || d.Head != want.Head || d.Tail != want.Tail || d.Context != want.Context || d.Extent != want.Extent || d.Matchers != nil || d.TeePath != "" {
@@ -345,9 +334,6 @@ func TestDefaults_MatchDocumentedValues(t *testing.T) {
 	}
 }
 
-// randomInput builds a deterministic pseudo-random input for property tests:
-// short and empty lines, a sprinkling of error-word lines, sometimes no
-// trailing newline.
 func randomInput(r *rand.Rand, n int) []byte {
 	var b strings.Builder
 	for i := 0; i < n; i++ {

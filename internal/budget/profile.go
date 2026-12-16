@@ -2,15 +2,9 @@ package budget
 
 import "strings"
 
-// TestPattern matches the structural failure anchors of common test runners. It
-// backs the `test` profile (paired with ExtentBlock). Unlike DefaultPattern it
-// keys off line STRUCTURE — a FAIL header, a failure mark, a file:line:col
-// diagnostic — rather than the word "error" in prose, so passing lines and
-// ordinary logs do not match. Matched against individual lines (^ is line
-// start). Covers, in order: Go `--- FAIL:` (incl. indented subtests), Go
-// package `FAIL` summary and bare `FAIL`, panics, Swift-Testing/jest/vitest fail
-// marks (✘✗●✕×), XCTest and clang/gcc `: error:` lines, pytest `FAILED` summary
-// and `E ` detail, and file:line:col build diagnostics (Go and others).
+// TestPattern matches the failure anchors of common test runners. Unlike
+// DefaultPattern it keys off line structure and not the word "error", because the
+// names and the log lines of passing tests often contain that word.
 const TestPattern = `^\s*--- FAIL:` + // Go (sub)test failure header
 	`|^FAIL\b` + //             Go package summary + bare FAIL
 	`|^panic:` + //             Go / runtime panic
@@ -20,10 +14,10 @@ const TestPattern = `^\s*--- FAIL:` + // Go (sub)test failure header
 	`|^E {2,}` + //             pytest error-detail lines ("E   assert ...")
 	`|\.\w+:\d+:\d+:` //        Go build / file:line:col diagnostics
 
-// Profile preselects the matcher and the Extent for one kind of input. The
-// pairing is this package's knowledge, not the CLI's: the CLI only looks a
-// name up and reports Names in its usage text. A profile never changes the
-// budget policy, only which lines are selected.
+// Profile preselects the matcher and the Extent for one kind of input. The table
+// lives here and not in the CLI because the extent belongs to the pattern: which
+// lines carry a failure's detail depends on what the pattern anchors on. A profile never changes the budget policy, only which lines
+// are selected.
 type Profile struct {
 	Name    string // flag value; "" is the generic profile
 	Doc     string // one clause for --help, after the quoted name
@@ -31,8 +25,8 @@ type Profile struct {
 	Extent  Extent
 }
 
-// profiles is the registry in help order. The generic profile stays first and
-// unnamed so a caller passing no profile lands on it.
+// profiles is in help order. The generic profile is unnamed so that a caller
+// passing no profile lands on it.
 var profiles = []Profile{
 	{Name: "", Pattern: DefaultPattern, Extent: ExtentLine},
 	{
@@ -43,8 +37,6 @@ var profiles = []Profile{
 	},
 }
 
-// LookupProfile returns the profile registered under name; "" is the generic
-// profile (DefaultPattern + ExtentLine).
 func LookupProfile(name string) (Profile, bool) {
 	for _, p := range profiles {
 		if p.Name == name {
@@ -54,8 +46,7 @@ func LookupProfile(name string) (Profile, bool) {
 	return Profile{}, false
 }
 
-// ProfileNames lists the named profiles in help order — the values a caller
-// may pass besides the generic "".
+// ProfileNames leaves the generic profile out: it has no name to pass.
 func ProfileNames() []string {
 	names := make([]string, 0, len(profiles))
 	for _, p := range profiles {
@@ -66,9 +57,8 @@ func ProfileNames() []string {
 	return names
 }
 
-// ProfileHelp renders the named profiles for flag usage text:
-//
-//	'test' tunes matching …; empty = generic
+// ProfileHelp is the flag's usage text, built from the table so that the two
+// cannot disagree.
 func ProfileHelp() string {
 	var parts []string
 	for _, p := range profiles {
