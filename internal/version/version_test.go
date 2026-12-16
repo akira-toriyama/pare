@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// Human is pure formatting over the Info fields (including Go), so constructing
-// Info directly lets us pin every branch to an exact string.
 func TestInfo_Human(t *testing.T) {
 	cases := []struct {
 		name string
@@ -53,8 +51,6 @@ func TestInfo_Human(t *testing.T) {
 	}
 }
 
-// Get returns linker-injected values verbatim, skipping the VCS fallback entirely
-// when Version/Commit/Date are all set.
 func TestGet_LinkerValuesWinOverVCS(t *testing.T) {
 	restore(t)
 	Version, Commit, Date = "v9.9.9", "deadbeefcafef00d", "2030-12-31T00:00:00Z"
@@ -67,9 +63,8 @@ func TestGet_LinkerValuesWinOverVCS(t *testing.T) {
 	}
 }
 
-// With the source-build defaults (Version "dev", empty Commit/Date) Get consults
-// runtime/debug for VCS stamps. Whether the test binary carries them is toolchain
-// dependent, so we only assert it never panics, keeps Version, and reports Go.
+// Whether a test binary carries VCS stamps depends on the toolchain, so this
+// cannot assert the commit or the date.
 func TestGet_DefaultsReportGoAndDoNotPanic(t *testing.T) {
 	restore(t)
 	Version, Commit, Date = "dev", "", ""
@@ -82,8 +77,6 @@ func TestGet_DefaultsReportGoAndDoNotPanic(t *testing.T) {
 	}
 }
 
-// restore snapshots the package-level build vars and reinstates them after the
-// test, so cases that overwrite them do not leak into others.
 func restore(t *testing.T) {
 	t.Helper()
 	v, c, d := Version, Commit, Date

@@ -20,9 +20,6 @@ func newVersionCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			info := version.Get()
 			if asJSON {
-				// The single JSON funnel: HTML escaping off so any <, >, & pass
-				// through verbatim, matching the on-disk encoding. Encode adds a
-				// trailing newline.
 				enc := json.NewEncoder(cmd.OutOrStdout())
 				enc.SetEscapeHTML(false)
 				if err := enc.Encode(info); err != nil {

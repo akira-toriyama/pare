@@ -1,7 +1,5 @@
-// Package cli is pare's cobra adapter: it parses flags, reads stdin, drives the
-// pure internal/budget core, and writes the trimmed result to stdout. It holds
-// no truncation logic — that all lives in internal/budget. main is just
-// os.Exit(cli.Execute()).
+// Package cli is pare's cobra adapter. It owns the streams and the exit codes and
+// holds no truncation logic: that belongs in internal/budget, which does no I/O.
 package cli
 
 import (
@@ -17,17 +15,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// pare's exit-code contract (stated to the user in --help): 0 ok / 2 usage or
-// validation / 3 internal or I/O. There is no "upstream failed" code — pare is
-// a filter and never sees the producer's exit status (that is what
-// `set -o pipefail` is for).
+// The exit codes --help states. There is none for a failed producer: pare is a
+// filter and never sees that exit status.
 const (
 	codeOK       = 0
 	codeUsage    = 2
 	codeInternal = 3
 )
 
-// exitError couples an error with the exit code pare should return for it.
 type exitError struct {
 	code int
 	err  error
@@ -44,17 +39,12 @@ func internalErr(format string, a ...any) error {
 	return &exitError{code: codeInternal, err: fmt.Errorf(format, a...)}
 }
 
-// Execute runs pare on the process streams and returns its exit code — the
-// one call main makes. The body is execute, which takes the streams as
-// parameters so the exit-code mapping is testable without swapping os.*.
+// Execute runs pare on the process streams. execute takes them as parameters so
+// that the exit-code mapping is testable without swapping os.*.
 func Execute() int {
 	return execute(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 }
 
-// execute builds the root command on the given streams, runs it, and maps the
-// outcome to pare's exit-code contract. Errors are printed to stderr (never
-// stdout), so a downstream `| jq` or `| grep` on stdout is never polluted by
-// diagnostics.
 func execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	root := newRootCmd()
 	root.SetArgs(args)
@@ -113,9 +103,6 @@ func newRootCmd() *cobra.Command {
 		},
 	}
 
-	// Bind flags straight to the config cobra hands runFilter, so filterConfig is
-	// the single source of truth for these fields (no parallel var block + copy).
-	// Defaults and the profile table are budget's; the flags only mirror them.
 	d := budget.Defaults()
 	root.Flags().IntVar(&cfg.budgetBytes, "budget-bytes", d.BudgetBytes, "byte ceiling for the output (0 disables the budget)")
 	root.Flags().IntVar(&cfg.head, "head", d.Head, "lines to always keep from the top")
@@ -142,16 +129,15 @@ type filterConfig struct {
 	tee         string
 }
 
-// resolveOptions turns the parsed flags into budget.Options. It is pure — no
-// cobra, no I/O — so validation is table-testable without a stdin; every
-// failure is a usageErr (exit 2).
+// resolveOptions is apart from runFilter so that validation is testable without a
+// stdin. Every error it returns is a usageErr.
 func resolveOptions(cfg filterConfig) (budget.Options, error) {
 	if cfg.budgetBytes < 0 || cfg.head < 0 || cfg.tail < 0 || cfg.context < 0 {
 		return budget.Options{}, usageErr("--budget-bytes, --head, --tail and --context must be >= 0")
 	}
 
-	// A profile seeds the default matcher and the extent policy. An explicit
-	// --match still wins as the matcher; the profile's extent applies either way.
+	// --match replaces the profile's pattern but not its extent: a caller who
+	// names their own failure line still wants the block under it.
 	prof, ok := budget.LookupProfile(cfg.profile)
 	if !ok {
 		return budget.Options{}, usageErr("unknown --profile %q (known: %s)", cfg.profile, strings.Join(budget.ProfileNames(), ", "))
@@ -181,9 +167,8 @@ func resolveOptions(cfg filterConfig) (budget.Options, error) {
 	}, nil
 }
 
-// runFilter is the I/O half: resolve → read stdin → tee → Pare → write stdout.
-// Options are resolved before any read so a bad flag fails without consuming
-// the pipe.
+// runFilter resolves the options before it reads, so a bad flag fails at once
+// and not after the producer has finished.
 func runFilter(cmd *cobra.Command, cfg filterConfig) error {
 	opts, err := resolveOptions(cfg)
 	if err != nil {

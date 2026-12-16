@@ -3,9 +3,8 @@
 // head, the tail, and any lines matching "error" patterns (with surrounding
 // context). Everything a blind `| tail` throws away in the middle.
 //
-// It is a pure package: no I/O, no globals, fully deterministic. The CLI reads
-// stdin, tees the full output when asked, then hands the bytes to Pare. See
-// docs/algorithm.md for the budget policy this implements.
+// The package does no I/O, so the budget policy is testable and fuzzable on plain
+// bytes. docs/algorithm.md states that policy.
 package budget
 
 import (
@@ -19,7 +18,7 @@ import (
 
 // DefaultPattern matches the error-ish lines pare protects when no --match is
 // given. Word-anchored and case-insensitive so it fires on real diagnostics
-// without swallowing ordinary prose. RE2 (Go regexp) supports \b and (?i).
+// without swallowing ordinary prose.
 const DefaultPattern = `(?i)\b(error|fail(ed|ure)?|exception|fatal|panic|abort|denied|traceback|undefined symbol|cannot find|assert)\b`
 
 // Extent selects how a matched line expands into a must-keep region before the
@@ -27,24 +26,23 @@ const DefaultPattern = `(?i)\b(error|fail(ed|ure)?|exception|fatal|panic|abort|d
 type Extent int
 
 const (
-	// ExtentLine keeps just the matched line (pare's default behavior).
+	// ExtentLine keeps just the matched line.
 	ExtentLine Extent = iota
 	// ExtentBlock also keeps the contiguous, strictly-more-indented (non-blank)
 	// lines immediately above and below the match — the assertion body a test
 	// runner prints under (or, with `go test -v`, above) a failure header — as
-	// one unit. It backs the `test` profile. It still only ever selects verbatim
-	// input lines, so pare's byte-identical-subset contract holds.
+	// one unit. It selects input lines and edits none, so pare's contract that
+	// every kept line is byte-identical holds.
 	ExtentBlock
 )
 
-// floorLines is the minimum head/tail auto-shrink will leave. Below a
-// pathologically small budget pare keeps at least this many head and tail
-// lines (unless the caller asked for fewer) rather than collapsing to nothing.
+// floorLines is the minimum head/tail auto-shrink will leave, unless the caller
+// asked for fewer. A budget too small even for that is exceeded: output over
+// budget is more use to the reader than none.
 const floorLines = 3
 
-// Options configures a Pare call. Defaults is the starting point the CLI seeds
-// its flags from; the zero value (BudgetBytes 0) is treated as "no budget" and
-// returns the input unchanged.
+// Options configures a Pare call. The zero value has no budget, so it returns the
+// input unchanged.
 type Options struct {
 	BudgetBytes int              // total byte ceiling for the output
 	Head        int              // lines kept from the top
@@ -55,10 +53,10 @@ type Options struct {
 	TeePath     string           // when set, referenced inside omission markers
 }
 
-// Defaults are the option values pare uses when a flag is not given — the
-// single source the CLI seeds its flag defaults from, so `--help` reports the
-// real numbers. Matchers is nil here: the pattern comes from the Profile in
-// force once the caller has resolved --match.
+// Defaults are the option values pare uses when a flag is not given. They live
+// here, not in the flag definitions, so `--help` reports the real numbers.
+// Matchers is nil: the pattern comes from the Profile in force once the caller
+// has resolved --match.
 func Defaults() Options {
 	return Options{BudgetBytes: 8192, Head: 15, Tail: 15, Context: 2, Extent: ExtentLine}
 }
@@ -77,16 +75,13 @@ type Result struct {
 // span is a half-open range [start,end) of line indices.
 type span struct{ start, end int }
 
-// Pare fits input within opts.BudgetBytes. If the input already fits (or no
-// budget is set) it is returned unchanged — pare is never worse than the raw
-// output for small results. Otherwise it keeps head, tail, and matched error
-// regions with context, filling omission markers into the gaps, following this
-// policy when over budget: reserve head/tail, add error blocks oldest-first,
-// then on overflow shrink context → drop error blocks from the back → shrink
-// head/tail down to the floor.
+// Pare fits input within opts.BudgetBytes. Input that already fits is returned
+// unchanged, so piping a small result through pare costs nothing. Over budget,
+// what is given up goes in this order: context, then error blocks from the back
+// (later errors often follow from the first), then head/tail down to the floor.
 //
-// Every candidate plan is measured with layout.size (prefix sums, no
-// rendering); only the plan finally chosen is rendered.
+// Candidate plans are measured with layout.size and only the chosen one is
+// rendered: rendering every one took 38 seconds on a log of 40,000 lines.
 func Pare(input []byte, opts Options) Result {
 	inputLines := countLines(input)
 	if opts.BudgetBytes <= 0 || len(input) <= opts.BudgetBytes {
@@ -115,7 +110,7 @@ func Pare(input []byte, opts Options) Result {
 	floorT := min(t0, floorLines)
 	maxCtx := max(opts.Context, 0)
 	if len(cores) == 0 {
-		maxCtx = 0 // nothing to contextualize; skip the redundant sweep
+		maxCtx = 0 // every context gives the same plan
 	}
 
 	h, t := h0, t0
@@ -150,13 +145,11 @@ func Pare(input []byte, opts Options) Result {
 			return lay.render(combine(base, blocks0[:lo]), n)
 		}
 
-		// Nothing fit at this head/tail. Shrink toward the floor, or accept the
-		// floor (head/tail only, possibly over budget) once we reach it.
 		if h <= floorH && t <= floorT {
-			return lay.render(base, n)
+			return lay.render(base, n) // possibly over budget: see floorLines
 		}
-		// Whichever side is further from its floor gives a line; the guard above
-		// rules out both being at the floor, so the chosen side is above it.
+		// The guard above rules out both sides being at the floor, so the side
+		// further from its floor is above it.
 		if h-floorH >= t-floorT {
 			h--
 		} else {
@@ -191,7 +184,8 @@ func newLayout(lines []string, trailingNL bool, teePath string) layout {
 	}
 }
 
-// markerLen is len(marker(k, l.teePath)) without formatting it.
+// markerLen is len(marker(k, l.teePath)). It does not format the marker because
+// the bisection in Pare calls it once per gap and candidate.
 func (l layout) markerLen(k int) int {
 	size := l.markerBase + digits(k)
 	if k != 1 {
@@ -200,8 +194,7 @@ func (l layout) markerLen(k int) int {
 	return size
 }
 
-// size is len(render(plan).Output): kept bytes + one marker per gap, joined by
-// single newlines, plus the trailing newline when the input had one.
+// size is len(render(plan).Output).
 func (l layout) size(plan []span) int {
 	n := len(l.lines)
 	total, items, prev := 0, 0, 0
@@ -227,16 +220,9 @@ func (l layout) size(plan []span) int {
 	return total
 }
 
-// render emits the kept spans in order, inserting one omission marker for each
-// gap (including a trailing gap), and wraps the bytes in a Result. n is the
-// input's real line count (here equal to len(l.lines), so it serves as both
-// InputLines and the base for KeptLines). Truncated is gated on whether any
-// line was actually dropped: every plan Pare accepts by size has omitted > 0 (a
-// zero-omission plan reconstructs the whole input, whose length exceeds the
-// budget), leaving only the floor return — where head+tail already spans the
-// input — able to carry omitted == 0. Reporting Truncated: false there keeps
-// the Result honest: byte-identical, unchanged output never claims a
-// truncation happened.
+// render writes the plan with one omission marker per gap. Truncated is not
+// simply true, because the floor plan of an input with a few very long lines
+// omits nothing: its output is over budget and byte-identical to the input.
 func (l layout) render(plan []span, n int) Result {
 	var b strings.Builder
 	b.Grow(l.size(plan))
@@ -272,8 +258,6 @@ func (l layout) render(plan []span, n int) Result {
 	return Result{Output: []byte(b.String()), Truncated: omitted > 0, InputLines: n, KeptLines: n - omitted, OmittedLines: omitted}
 }
 
-// marker is the single omission-marker line. When a tee path is set it points
-// the reader at the full, untruncated capture.
 func marker(k int, teePath string) string {
 	unit := "lines"
 	if k == 1 {
@@ -285,7 +269,6 @@ func marker(k int, teePath string) string {
 	return fmt.Sprintf("[... %d %s omitted ...]", k, unit)
 }
 
-// digits is the decimal width of k >= 0.
 func digits(k int) int {
 	d := 1
 	for k >= 10 {
@@ -295,7 +278,6 @@ func digits(k int) int {
 	return d
 }
 
-// baseSpans is the always-kept head/tail region for a given head/tail count.
 func baseSpans(h, t, n int) []span {
 	var spans []span
 	if h > 0 {
@@ -307,9 +289,8 @@ func baseSpans(h, t, n int) []span {
 	return mergeSpans(spans)
 }
 
-// coreSpans turns matched line indices into the minimal must-keep span for each
-// match, before context is added. ExtentLine yields the single matched line;
-// ExtentBlock yields the whole indented assertion block the match heads.
+// coreSpans is the minimal must-keep span of each match. Context is added later,
+// by expandBlocks, because Pare shrinks the context and never the core.
 func coreSpans(lines []string, idx []int, ext Extent) []span {
 	if len(idx) == 0 {
 		return nil
@@ -325,12 +306,9 @@ func coreSpans(lines []string, idx []int, ext Extent) []span {
 	return out
 }
 
-// blockExtent expands a matched anchor line into the assertion block it heads:
-// the anchor plus the contiguous run of strictly-more-indented, non-blank lines
-// immediately above and below it. That captures the indented body a runner
-// prints for a failure — the file:line and got/want detail — whether it sits
-// below the FAIL header (go test) or above it (go test -v), without a
-// per-framework parser.
+// blockExtent expands a matched line by the rule ExtentBlock states. Going by
+// indentation alone covers every runner that indents a failure's body, so pare
+// needs no parser per framework.
 func blockExtent(lines []string, i int) span {
 	base := indentWidth(lines[i])
 	start, end := i, i+1
@@ -349,8 +327,8 @@ func blockExtent(lines []string, i int) span {
 	return span{start, end}
 }
 
-// indentWidth counts leading spaces and tabs (each as one unit — enough for the
-// relative comparison blockExtent needs).
+// indentWidth counts a tab as one unit, like a space. blockExtent only compares
+// lines of one block, which a runner indents the same way.
 func indentWidth(s string) int {
 	w := 0
 	for _, r := range s {
@@ -364,9 +342,8 @@ func indentWidth(s string) int {
 
 func isBlank(s string) bool { return strings.TrimSpace(s) == "" }
 
-// expandBlocks pads each core span by context lines on both sides and merges
-// overlaps. The result is sorted by start, so keeping a prefix drops the latest
-// blocks.
+// expandBlocks returns the blocks sorted by start: Pare keeps a prefix of them to
+// drop the latest.
 func expandBlocks(cores []span, context, n int) []span {
 	if len(cores) == 0 {
 		return nil
@@ -382,8 +359,8 @@ func combine(groups ...[]span) []span {
 	return mergeSpans(slices.Concat(groups...))
 }
 
-// mergeSpans returns a sorted, overlap- and adjacency-merged copy of spans, so
-// two touching spans never leave a zero-line gap that would emit a marker.
+// mergeSpans merges adjacent spans as well as overlapping ones, so two touching
+// spans never leave a zero-line gap that would emit a marker.
 func mergeSpans(spans []span) []span {
 	if len(spans) == 0 {
 		return nil
@@ -404,9 +381,8 @@ func mergeSpans(spans []span) []span {
 	return out
 }
 
-// splitLines splits input into lines, reporting whether it ended with a
-// newline. strings.Split/Join round-trips exactly, so an untruncated rebuild is
-// byte-identical to the input.
+// splitLines splits with strings.Split and not a bufio.Scanner, because it has to
+// round-trip exactly: a Scanner drops a \r and refuses a very long line.
 func splitLines(input []byte) (lines []string, trailingNL bool) {
 	s := string(input)
 	if s == "" {
@@ -419,8 +395,8 @@ func splitLines(input []byte) (lines []string, trailingNL bool) {
 	return strings.Split(s, "\n"), trailingNL
 }
 
-// countLines counts real lines (a trailing newline does not add one), matching
-// len(splitLines(input)) without allocating the slice or copying the input.
+// countLines is len(splitLines(input)) without copying the input, for the path
+// that returns the input untouched.
 func countLines(input []byte) int {
 	if len(input) == 0 {
 		return 0

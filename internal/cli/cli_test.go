@@ -14,8 +14,6 @@ import (
 	"github.com/akira-toriyama/pare/internal/budget"
 )
 
-// run builds a fresh root command (flag state is local, so tests don't share
-// globals), feeds stdin, and captures stdout+stderr.
 func run(args []string, stdin string) (out string, err error) {
 	root := newRootCmd()
 	var buf bytes.Buffer
@@ -83,10 +81,9 @@ func TestFilter_TeeWritesFullInputAndMarkerReferencesIt(t *testing.T) {
 }
 
 func TestFilter_TeeWriteFailureIsInternalError(t *testing.T) {
-	// A --tee path whose parent directory does not exist makes os.WriteFile fail
-	// deterministically, exercising internalErr and the exit-3 (internal/IO) half
-	// of the exit-code contract — the only half no other test covers. stdout must
-	// stay empty so a downstream pipe never receives a partial result.
+	// A missing parent directory fails the write on every OS and for every user.
+	// stdout must stay empty: a reader downstream cannot tell a partial result
+	// from a whole one.
 	unwritable := filepath.Join(t.TempDir(), "nope", "full.log")
 	out, err := run([]string{"--tee", unwritable}, "a\nb\nc\n")
 	assertExitCode(t, err, codeInternal)
@@ -95,10 +92,8 @@ func TestFilter_TeeWriteFailureIsInternalError(t *testing.T) {
 	}
 }
 
-// runExecute drives execute, the body of the package entry point cli.Execute(),
-// on in-memory streams. Unlike the buffer-based run() helper (which calls
-// newRootCmd directly and returns the error), this pins the error -> exit-code
-// mapping and the routing of diagnostics to stderr.
+// runExecute goes through execute, where run stops at the command: only here are
+// the exit code and the split between stdout and stderr visible.
 func runExecute(args []string, stdin string) (code int, stdout, stderr string) {
 	var out, errb bytes.Buffer
 	code = execute(args, strings.NewReader(stdin), &out, &errb)
@@ -116,7 +111,6 @@ func TestExecute_ContractAndExitMapping(t *testing.T) {
 		}
 	})
 	t.Run("validation error -> exit 2, diagnostic on stderr, stdout pure", func(t *testing.T) {
-		// Invalid regex is an *exitError(codeUsage): covers the errors.As branch.
 		code, out, errb := runExecute([]string{"--match", "("}, "data\n")
 		if code != codeUsage {
 			t.Fatalf("exit = %d, want %d", code, codeUsage)
@@ -129,7 +123,7 @@ func TestExecute_ContractAndExitMapping(t *testing.T) {
 		}
 	})
 	t.Run("unknown flag -> bare cobra error maps to usage", func(t *testing.T) {
-		// A plain cobra flag error is not an *exitError: covers the codeUsage fallback.
+		// cobra's own error carries no exit code, so it takes the fallback.
 		code, _, errb := runExecute([]string{"--nope"}, "")
 		if code != codeUsage {
 			t.Fatalf("exit = %d, want %d", code, codeUsage)
@@ -141,7 +135,6 @@ func TestExecute_ContractAndExitMapping(t *testing.T) {
 }
 
 func TestFilter_CustomMatchReplacesDefault(t *testing.T) {
-	// No default error words; a unique token marks the line we want kept.
 	var b strings.Builder
 	for i := 1; i <= 200; i++ {
 		if i == 100 {
@@ -160,8 +153,6 @@ func TestFilter_CustomMatchReplacesDefault(t *testing.T) {
 }
 
 func TestFilter_ProfileTestKeepsAssertionBlock(t *testing.T) {
-	// Realistic go-test output: many passing tests around one failure whose
-	// assertion body is indented under the `--- FAIL:` header.
 	var b strings.Builder
 	emit := func(from, to int) {
 		for i := from; i <= to; i++ {
@@ -211,10 +202,6 @@ func TestFilter_ProfileTestKeepsSwiftXCTestFailure(t *testing.T) {
 }
 
 func TestResolveOptions(t *testing.T) {
-	// Validation and profile/matcher resolution are pure, so one table covers
-	// every usage error and the documented --profile / --match interaction
-	// without touching cobra or a stdin. Exit-code routing of these errors is
-	// pinned separately by TestExecute_ContractAndExitMapping.
 	defaults := filterConfig{budgetBytes: 8192, head: 15, tail: 15, context: 2}
 	with := func(mut func(c *filterConfig)) filterConfig { c := defaults; mut(&c); return c }
 	cases := []struct {
@@ -266,9 +253,8 @@ func TestResolveOptions(t *testing.T) {
 }
 
 func TestHelp_ReportsBudgetDefaultsAndProfiles(t *testing.T) {
-	// --help is the user-facing statement of the defaults; it must be seeded
-	// from budget.Defaults() and budget.ProfileHelp(), never from literals that
-	// can drift from the core.
+	// --help is the contract, so a literal default in a flag definition would
+	// let it drift from what the core does.
 	out, err := run([]string{"--help"}, "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -291,9 +277,6 @@ func TestHelp_ReportsBudgetDefaultsAndProfiles(t *testing.T) {
 }
 
 func TestFilter_ProfileTestBlockExtentAppliesToCustomMatch(t *testing.T) {
-	// Documented interaction: with --profile test an explicit --match still wins
-	// as the matcher, but the profile's block extent applies around those matches
-	// — so the indented body under a custom-matched line survives context 0.
 	var b strings.Builder
 	for i := 1; i <= 40; i++ {
 		fmt.Fprintf(&b, "pass line %02d\n", i)

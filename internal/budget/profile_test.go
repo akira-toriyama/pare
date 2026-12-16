@@ -98,9 +98,8 @@ func TestPare_BlockExtentKeepsIndentedBodyBelowAnchor(t *testing.T) {
 	}
 }
 
-// Control: ExtentLine (the default) with context 0 keeps ONLY the matched anchor
-// line, dropping the indented body — this is exactly the gap ExtentBlock fills.
-// If this ever passed alongside the block test, block extent would be a no-op.
+// The control for the block test above it: if ExtentLine kept the body too, that
+// test would pass without ExtentBlock doing anything.
 func TestPare_ExtentLineDropsIndentedBody(t *testing.T) {
 	in := []byte(goTest(40))
 	res := Pare(in, Options{
@@ -142,10 +141,7 @@ func TestPare_BlockExtentKeepsIndentedBodyAboveAnchor(t *testing.T) {
 }
 
 func TestBlockExtent_MixedTabAndSpaceIndent(t *testing.T) {
-	// indentWidth counts each leading space or tab as one unit, so "more
-	// indented" is by unit count regardless of tab-vs-space. Pin that heuristic:
-	// a 2-unit anchor absorbs a 4-space body line above and a 3-tab body line
-	// below, stops upward at a 1-tab line (fewer units) and downward at a blank.
+	// A tab counts as one unit, like a space (see indentWidth).
 	lines := []string{
 		"\tx: 1 unit — stops the upward scan", // idx0: indent 1 <= 2 → excluded
 		"    y: 4 units above the anchor",     // idx1: indent 4 > 2 → included
@@ -160,9 +156,7 @@ func TestBlockExtent_MixedTabAndSpaceIndent(t *testing.T) {
 }
 
 func TestPare_BlockExtentIsVerbatimSubset(t *testing.T) {
-	// The seed-corpus form of FuzzPareBlockExtent's contract on a realistic
-	// go-test transcript with context on: block extent must still only select
-	// verbatim input lines.
+	// The fuzz target runs on inputs far from a real transcript.
 	in := []byte(goTest(50))
 	opts := Options{
 		BudgetBytes: 400, Head: 4, Tail: 4, Context: 1,
@@ -172,10 +166,6 @@ func TestPare_BlockExtentIsVerbatimSubset(t *testing.T) {
 }
 
 func TestProfiles_RegistryIsTheSingleSource(t *testing.T) {
-	// The generic profile is the unnamed one and pairs DefaultPattern with
-	// ExtentLine; `test` pairs TestPattern with ExtentBlock. The CLI derives its
-	// usage text and error list from Names/Help, so those must agree with the
-	// registry rather than with a hand-written copy.
 	generic, ok := LookupProfile("")
 	if !ok || generic.Pattern != DefaultPattern || generic.Extent != ExtentLine {
 		t.Fatalf("generic profile = %+v, ok=%v", generic, ok)

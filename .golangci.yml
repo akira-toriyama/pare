@@ -18,10 +18,8 @@ linters:
     - gosec
   settings:
     gosec:
-      # Scope gosec to the exec/file-injection rules, matching the fleet
-      # convention (cifail, prmap); the rest is noise for a single-binary CLI.
-      # pare has no exec surface and reads only stdin today, so this is a
-      # tripwire for future code rather than a source of current findings.
+      # Only the exec and file-injection rules: the rest is noise for a
+      # single-binary CLI. pare runs no subprocess, so G204 is a tripwire.
       includes:
         - G204 # subprocess launched with a non-constant argument
         - G304 # file read from a non-constant path
