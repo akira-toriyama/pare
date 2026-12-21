@@ -7,18 +7,15 @@ name: release
 # only: the notes action takes the ref as the tag being released, and a branch
 # name fails it (exit 2).
 #
-# Verdict engine is glyph (gitmoji-driven, squash-safe — it expands each merged
-# PR's individual pre-squash commits over the API), replacing git-cliff; the
-# artifact pipeline stays GoReleaser (ratified split: verdict = glyph,
-# artifact = GoReleaser). Compute the tag you push with `glyph bump
-# --since-tag` — the workflow renders notes for exactly that walk.
+# Compute the tag you push with `glyph bump --since-tag`: the notes are rendered
+# for exactly that walk.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
 
 # Least privilege, per job. The release job needs contents:write to publish and
-# id-token/attestations to sign build provenance (F10).
+# id-token/attestations to sign build provenance.
 permissions:
   contents: read
 
@@ -53,9 +50,9 @@ jobs:
       # ref, `version:` and the release-notes action's ref below in lockstep
       # when bumping: that action runs the binary installed here.
       - name: install glyph
-        uses: akira-toriyama/glyph/.github/actions/install@v8.0.1
+        uses: akira-toriyama/glyph/.github/actions/install@v8.1.0
         with:
-          version: v8.0.1
+          version: v8.1.0
           token: ${{ github.token }}
 
       # The tag-time notes rule is the action's (its header), not this file's:
@@ -69,7 +66,7 @@ jobs:
       # checkout's fetch-depth: 0.
       - name: release notes (glyph)
         id: notes
-        uses: akira-toriyama/glyph/.github/actions/release-notes@v8.0.1
+        uses: akira-toriyama/glyph/.github/actions/release-notes@v8.1.0
         with:
           token: ${{ github.token }}
 
@@ -90,7 +87,7 @@ jobs:
       - name: GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
-          version: '~> v2' # pin the major series (not 'latest') (F7)
+          version: '~> v2' # pin the major series (not 'latest')
           args: ${{ steps.args.outputs.value }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

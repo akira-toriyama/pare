@@ -1,7 +1,5 @@
-// Package cli is pare's cobra adapter: it parses flags, reads stdin, drives the
-// pure internal/budget core, and writes the trimmed result to stdout. It holds
-// no truncation logic — that all lives in internal/budget. main is just
-// os.Exit(cli.Execute()).
+// Package cli is pare's cobra adapter. It owns the streams and the exit codes and
+// holds no truncation logic: that belongs in internal/budget, which does no I/O.
 package cli
 
 import (
@@ -17,17 +15,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// pare's exit-code contract (documented in README): 0 ok / 2 usage or
-// validation / 3 internal or I/O. There is no "upstream failed" code — pare is
-// a filter and never sees the producer's exit status (that is what
-// `set -o pipefail` is for; see the README).
+// The exit codes --help states. There is none for a failed producer: pare is a
+// filter and never sees that exit status.
 const (
 	codeOK       = 0
 	codeUsage    = 2
 	codeInternal = 3
 )
 
-// exitError couples an error with the exit code pare should return for it.
 type exitError struct {
 	code int
 	err  error
@@ -44,17 +39,12 @@ func internalErr(format string, a ...any) error {
 	return &exitError{code: codeInternal, err: fmt.Errorf(format, a...)}
 }
 
-// Execute runs pare on the process streams and returns its exit code — the
-// one call main makes. The body is execute, which takes the streams as
-// parameters so the exit-code mapping is testable without swapping os.*.
+// Execute runs pare on the process streams. execute takes them as parameters so
+// that the exit-code mapping is testable without swapping os.*.
 func Execute() int {
 	return execute(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 }
 
-// execute builds the root command on the given streams, runs it, and maps the
-// outcome to pare's exit-code contract. Errors are printed to stderr (never
-// stdout), so a downstream `| jq` or `| grep` on stdout is never polluted by
-// diagnostics.
 func execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	root := newRootCmd()
 	root.SetArgs(args)
@@ -85,8 +75,18 @@ func newRootCmd() *cobra.Command {
 			"budget, keeping the first lines (head), the last lines (tail), and any lines\n" +
 			"matching error patterns (with surrounding context) — the middle a blind\n" +
 			"`| tail` would throw away. Gaps are shown as `[... N lines omitted ...]`.\n\n" +
+			"Use pare on a log: the output of a build, a test run or a CI job. Do not use\n" +
+			"it on text that is read in full, such as a diff, a file or a `--help` page.\n" +
+			"pare cuts lines from such text, and the reader has to fetch them again.\n\n" +
 			"pare is a filter: it never sees the producer's exit status, so pipe stderr in\n" +
-			"with `2>&1` and use `set -o pipefail` if the upstream exit code matters.",
+			"with `2>&1` and use `set -o pipefail` if the upstream exit code matters.\n\n" +
+			"Without --match and --profile, an error line is a line that matches:\n" +
+			"  " + budget.DefaultPattern + "\n\n" +
+			fmt.Sprintf("Exit codes: %d pare ran, whatever the producer's result was · %d usage (an\n"+
+				"unknown flag, a negative number, an invalid --match regex, an unknown\n"+
+				"--profile) · %d I/O (stdin could not be read, or stdout or the --tee file\n"+
+				"could not be written). An error is one line on stderr; stdout carries only\n"+
+				"the trimmed text.", codeOK, codeUsage, codeInternal),
 		Example: "  # keep a build's errors visible instead of a blind tail\n" +
 			"  npm run build 2>&1 | pare\n\n" +
 			"  # test runs: keep the whole failing assertion block, collapse passes\n" +
@@ -103,15 +103,12 @@ func newRootCmd() *cobra.Command {
 		},
 	}
 
-	// Bind flags straight to the config cobra hands runFilter, so filterConfig is
-	// the single source of truth for these fields (no parallel var block + copy).
-	// Defaults and the profile table are budget's; the flags only mirror them.
 	d := budget.Defaults()
 	root.Flags().IntVar(&cfg.budgetBytes, "budget-bytes", d.BudgetBytes, "byte ceiling for the output (0 disables the budget)")
 	root.Flags().IntVar(&cfg.head, "head", d.Head, "lines to always keep from the top")
 	root.Flags().IntVar(&cfg.tail, "tail", d.Tail, "lines to always keep from the bottom")
 	root.Flags().IntVar(&cfg.context, "context", d.Context, "lines of context to keep around each matched line")
-	root.Flags().StringArrayVar(&cfg.match, "match", nil, "error-line regex (repeatable); defaults to a built-in error pattern")
+	root.Flags().StringArrayVar(&cfg.match, "match", nil, "error-line regex in RE2 syntax (repeatable); replaces the built-in pattern")
 	root.Flags().StringVar(&cfg.profile, "profile", "", "extraction profile: "+budget.ProfileHelp())
 	root.Flags().StringVar(&cfg.tee, "tee", "", "write the full, untruncated input to this file and reference it in markers")
 
@@ -132,16 +129,15 @@ type filterConfig struct {
 	tee         string
 }
 
-// resolveOptions turns the parsed flags into budget.Options. It is pure — no
-// cobra, no I/O — so validation is table-testable without a stdin; every
-// failure is a usageErr (exit 2).
+// resolveOptions is apart from runFilter so that validation is testable without a
+// stdin. Every error it returns is a usageErr.
 func resolveOptions(cfg filterConfig) (budget.Options, error) {
 	if cfg.budgetBytes < 0 || cfg.head < 0 || cfg.tail < 0 || cfg.context < 0 {
 		return budget.Options{}, usageErr("--budget-bytes, --head, --tail and --context must be >= 0")
 	}
 
-	// A profile seeds the default matcher and the extent policy. An explicit
-	// --match still wins as the matcher; the profile's extent applies either way.
+	// --match replaces the profile's pattern but not its extent: a caller who
+	// names their own failure line still wants the block under it.
 	prof, ok := budget.LookupProfile(cfg.profile)
 	if !ok {
 		return budget.Options{}, usageErr("unknown --profile %q (known: %s)", cfg.profile, strings.Join(budget.ProfileNames(), ", "))
@@ -171,9 +167,8 @@ func resolveOptions(cfg filterConfig) (budget.Options, error) {
 	}, nil
 }
 
-// runFilter is the I/O half: resolve → read stdin → tee → Pare → write stdout.
-// Options are resolved before any read so a bad flag fails without consuming
-// the pipe.
+// runFilter resolves the options before it reads, so a bad flag fails at once
+// and not after the producer has finished.
 func runFilter(cmd *cobra.Command, cfg filterConfig) error {
 	opts, err := resolveOptions(cfg)
 	if err != nil {

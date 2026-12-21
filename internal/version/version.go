@@ -1,8 +1,7 @@
 // Package version carries pare's build identity. Version/Commit/Date are
 // injected at release time via -ldflags "-X .../internal/version.Version=..."
-// (see .goreleaser.yaml). For a plain `go build` / `go install` they stay empty
-// and Get falls back to the module's embedded VCS stamps (runtime/debug), so a
-// source build still reports a usable commit and date instead of a bare "dev".
+// (see .goreleaser.yaml). A plain `go build` has no linker flags, so Get falls
+// back to the VCS stamps Go embeds: a source build still names its commit.
 package version
 
 import (
@@ -11,14 +10,14 @@ import (
 	"strings"
 )
 
-// Injected by the linker at release time. Do not set these here.
+// Set only by the linker. A value written here would go stale.
 var (
 	Version = "dev"
 	Commit  = ""
 	Date    = ""
 )
 
-// Info is the structured build identity, emitted by `pare version --json`.
+// Info's JSON form is the output of `pare version --json`.
 type Info struct {
 	Version string `json:"version"`
 	Commit  string `json:"commit,omitempty"`
@@ -26,8 +25,6 @@ type Info struct {
 	Go      string `json:"go"`
 }
 
-// Get resolves the build identity, filling missing commit/date from the Go
-// toolchain's embedded VCS metadata when the linker did not inject them.
 func Get() Info {
 	info := Info{Version: Version, Commit: Commit, Date: Date, Go: runtime.Version()}
 	if info.Commit == "" || info.Date == "" {
@@ -49,8 +46,6 @@ func Get() Info {
 	return info
 }
 
-// Human renders the build identity as a single line for `--version` and the
-// human form of `pare version`.
 func (i Info) Human() string {
 	var b strings.Builder
 	b.WriteString(i.Version)
