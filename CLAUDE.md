@@ -1,59 +1,47 @@
 # CLAUDE.md — pare
 
-pare is a small, composable **pipe filter** (Go): it reads stdin and writes a
-byte-budget-bounded truncation to stdout, keeping head + tail + error lines with
-context. `pare --help` is the contract for its behavior (flags, built-in
-pattern, exit codes); [README.md](README.md) says when to use it and points
-there, and [docs/algorithm.md](docs/algorithm.md) holds the budget policy.
+pare は、小さくて組み合わせやすい **pipe filter**（Go）である。stdin を読み、byte 数の予算に収まるように切り詰めた
+ものを stdout に書く。残すのは、先頭 + 末尾 + 前後の文脈を付けたエラー行。振る舞い（flag、組み込みの pattern、
+exit code）の契約は `pare --help` である。[README.md](README.md) は、いつ使うかを述べて `pare --help` を指し、
+[docs/algorithm.md](docs/algorithm.md) は予算の policy を持つ。
 
-## Layout (dependency rule: cmd → cli → budget/version; budget imports nothing local)
+## 配置（依存の規則: cmd → cli → budget/version。budget は repo の中のものを何も import しない）
 
-- `cmd/pare/main.go` — thin entry; just `os.Exit(cli.Execute())`.
-- `internal/budget` — the **pure** core (no I/O, no globals). All truncation
-  logic lives here and is unit-tested directly. Do not add I/O to this package.
-- `internal/cli` — cobra adapter: flags, stdin/stdout, exit-code contract.
-- `internal/version` — build identity (ldflags-injected, VCS fallback).
+- `cmd/pare/main.go` — 薄い入り口。`os.Exit(cli.Execute())` だけ。
+- `internal/budget` — **純粋な** core（I/O なし、global なし）。切り詰めのロジックはすべてここにあり、直接 unit test
+  する。この package に I/O を足さない。
+- `internal/cli` — cobra の adapter: flag、stdin/stdout、exit code の契約。
+- `internal/version` — build の identity（ldflags で注入、VCS に fallback）。
 
-## Conventions
+## 慣習
 
-- **Verify with `sh scripts/check.sh`** (build / vet / `test -race` / lint /
-  smoke). Green here ⇒ green CI.
-- **Exit codes:** `0` ok · `2` usage/validation · `3` internal/IO. Errors go to
-  **stderr** only; stdout stays pure data.
-- **Commits:** gitmoji-driven — `<:code:>[(<scope>)]<sigil> <subject>`; the
-  sigil drives release semver and this repo's `glyph.toml` is the grammar
-  ([CONTRIBUTING](https://github.com/akira-toriyama/.github/blob/main/CONTRIBUTING.md)).
-  Before pushing: `glyph lint --range origin/main..HEAD`. The commit-msg hook
-  (`git config core.hooksPath scripts/hooks`) holds no copy of the grammar — it
-  runs `glyph lint --stdin` and skips with a note when `glyph` is not on PATH.
-- **Docs:** English-only and code-first — follow the fleet
-  [doc-consistency policy](https://github.com/akira-toriyama/.github/blob/main/docs/doc-consistency-policy.md)
-  (no stored translations; truth lives in the code/CLI, docs point to it). Keep
-  README.md **version-agnostic** — never hardcode a release number (link to
-  Releases instead); `scripts/check-docs.sh` guards it.
-- **Third-party GitHub Actions are pinned to a commit SHA** with a `# vX` comment
-  (Dependabot bumps them).
+- **`sh scripts/check.sh` で検証する**（build / vet / `test -race` / lint / smoke）。ここが緑 ⇒ CI も緑。
+- **exit code:** `0` ok · `2` 使い方/検証 · `3` 内部/IO。エラーは **stderr** だけに出す。stdout は純粋なデータに保つ。
+- **commit:** gitmoji で書く。`<:code:>[(<scope>)]<sigil> <subject>`。release の semver を決めるのは sigil で、文法は
+  この repo の `glyph.toml` である
+  （[CONTRIBUTING](https://github.com/akira-toriyama/.github/blob/main/CONTRIBUTING.md)）。push の前に
+  `glyph lint --range origin/main..HEAD` を実行する。commit-msg hook（`git config core.hooksPath scripts/hooks`）は
+  文法の写しを持たない。`glyph lint --stdin` を実行し、`glyph` が PATH に無いときは、note を出して skip する。
+- **docs:** 英語だけで、コードを先にする。fleet の
+  [doc-consistency policy](https://github.com/akira-toriyama/.github/blob/main/docs/doc-consistency-policy.md) に従う
+  （翻訳を保存しない。事実はコードと CLI にあり、docs はそれを指す）。README.md は **version に依存しない** 形に保つ。
+  release の番号を hardcode することは決してせず、代わりに Releases へリンクする。`scripts/check-docs.sh` が守らせる。
+- **第三者の GitHub Actions は commit SHA に pin する**。`# vX` のコメントを付ける（Dependabot が上げる）。
 
-## Releasing
+## release
 
-Compute the next tag with `glyph bump --since-tag` (gitmoji-driven verdict over
-the merged PRs' individual commits since the last tag), then tag `vX.Y.Z` and
-push → `.github/workflows/release.yml` renders the notes with `glyph notes` and
-runs GoReleaser (binaries, checksums, Homebrew cask, build-provenance
-attestation). The Homebrew cask push needs the `HOMEBREW_TAP_DEPLOY_KEY` secret;
-without it the release still succeeds and skips only the cask.
+次の tag を `glyph bump --since-tag` で計算し（最後の tag より後に merge された PR の、個々の commit に対する gitmoji の
+判定）、`vX.Y.Z` の tag を付けて push する。すると `.github/workflows/release.yml` が、`glyph notes` で notes を作り、
+GoReleaser を実行する（binary、checksum、Homebrew cask、build provenance attestation）。Homebrew cask の push には secret の
+`HOMEBREW_TAP_DEPLOY_KEY` が要る。無くても release は成功し、cask だけを飛ばす。
 
-## Task tracking
+## task の管理
 
-Work is tracked on the furrow board in
-[`akira-toriyama/projects`](https://github.com/akira-toriyama/projects).
+作業は、[`akira-toriyama/projects`](https://github.com/akira-toriyama/projects) の furrow board で追う。
 
-## Fleet-managed files (do not hand-edit here)
+## fleet が管理するファイル（ここで手で編集しない）
 
-Any file whose header reads `Canonical standard file managed by fleet-sync` is
-distributed by the org `.github` repo and overwritten on its next run — edit
-the canonical copy there. The authoritative list is the `MANIFEST=` line in
-`.github/.github/workflows/fleet-sync.yml`; it is not copied here because a
-copied list rots (this one had). `build.yml`, `release.yml`, and
-`govulncheck.yml` carry no fleet header and are the genuinely repo-local,
-editable workflows.
+header に `Canonical standard file managed by fleet-sync` とあるファイルは、org の `.github` repo が配り、次の実行で
+上書きされる。そこにある正本を編集する。正式な一覧は、`.github/.github/workflows/fleet-sync.yml` の `MANIFEST=` の行で
+ある。ここには写さない。写した一覧は古くなるからである（ここにあった一覧もそうなった）。`build.yml`、`release.yml`、
+`govulncheck.yml` は fleet の header を持たない。本当にこの repo だけの、編集してよい workflow である。
