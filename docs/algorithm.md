@@ -7,7 +7,7 @@ deterministic, no I/O — so it is unit-tested directly.
 ## Inputs
 
 - `BudgetBytes` — the byte ceiling for the output.
-- `Head` / `Tail` — lines always kept from the top / bottom.
+- `Head` / `Tail` — lines kept from the top / bottom, before any shrinking.
 - `Context` — lines kept on each side of a matched region.
 - `Matchers` — regexes that mark a line as "error-ish" (OR-ed together). They see
   each line without its terminal escapes, such as color codes and hyperlinks, so
@@ -18,46 +18,74 @@ deterministic, no I/O — so it is unit-tested directly.
   assertion body a test runner prints under (or, with `go test -v`, above) a
   failure header. The indentation is measured without the terminal escapes too.
   `ExtentBlock` backs the `test` profile.
-- `TeePath` — when set, named inside omission markers.
+- `TeePath` — when set, named inside the markers.
 
 ## Policy
 
 1. **Fast path.** If the input already fits the budget (or no budget is set),
    return it unchanged. pare is never worse than the raw output for small
    results — a `strings.Split`/`Join` round-trip is byte-identical.
-2. **Reserve head and tail.** The first `Head` and last `Tail` lines are the
+2. **Cut long lines.** A line longer than 1/8 of the budget is cut to that length
+   ([Long lines](#long-lines)). If the text fits once these lines are cut, no line
+   is dropped.
+3. **Reserve head and tail.** The first `Head` and last `Tail` lines are the
    base set that is kept before anything else.
-3. **Add error blocks, oldest first.** Each match becomes a core region — a
+4. **Add error blocks, oldest first.** Each match becomes a core region — a
    single line (`ExtentLine`) or its whole indented assertion block
    (`ExtentBlock`) — which then expands by `Context` lines on each side;
    overlapping/adjacent blocks merge. Blocks are added from the top of the file
    downward.
-4. **When over budget, shrink in this order:**
+5. **When over budget, shrink in this order:**
    1. **Context** — reduce the context radius from `Context` down to `0`.
    2. **Drop error blocks from the back** — discard the newest (highest-line)
       blocks first, keeping the oldest.
    3. **Shrink head/tail toward the floor** — as a last resort, reduce head and
-      tail down to a floor of 3 lines each (never below what the caller asked
-      for). At the floor the output may slightly exceed the budget rather than
-      collapse to nothing.
+      tail down to a floor of 3 lines each, or to what the caller asked for if
+      that is fewer. At the floor the output can exceed a budget under 2048 bytes
+      rather than collapse to nothing.
 
-Every gap between kept regions becomes exactly one omission marker line:
+Every gap between kept regions becomes exactly one marker line:
 
 ```
 [... 42 lines omitted ...]
 [... 42 lines omitted (full: /tmp/build.log) ...]   # when --tee is set
 ```
 
-The marker counts real omitted lines and, with `--tee`, points at the full
-capture.
+The marker counts real omitted lines and, with `--tee`, names the full capture.
+If a write to that file failed, the marker names no file.
+
+## Long lines
+
+No choice of lines can fit a line that is longer than the budget, such as minified
+JSON or a progress display that overwrites itself with `\r`. So when the input is
+over the budget, each line longer than the limit is cut in the middle, before pare
+chooses lines:
+
+```
+{"level":"info","files":[[... 48210 bytes omitted ...]],"error":"disk full","at[... 9120 bytes omitted ...]}
+```
+
+- **The limit** is 1/8 of the budget. The floor keeps 6 lines, so 1/8 leaves a
+  quarter of the budget for an error line and the markers. The limit is never under
+  256 bytes, because a lower one would cut ordinary error lines. A `TeePath` raises
+  that minimum by its length in the two markers a line can hold.
+- **What stays** is the start and the end of the line. If the first match in the line
+  would fall in a gap, half of the text that stays is the text around the start of
+  that match. A later match in the same line can fall in a gap.
+- **Matching reads the whole line**, before it is cut.
+- **A cut never splits** a UTF-8 character or a terminal escape.
+
+From a budget of 2048 bytes up (8 times the minimum limit), the output never exceeds
+the budget. A `TeePath` raises this number too, by 16 bytes for each byte that the path
+adds to a marker. `internal/budget/fuzz_test.go` checks this and the rules above.
 
 ## Why head/tail are shrunk last
 
-With a sane budget (the default is 8 KiB) and modest head/tail (15 each), the
-head and tail never consume the whole budget, so error blocks fit in between and
-are shown — which is the entire point of the tool. Head/tail shrinking only
-triggers under a pathologically small budget, where keeping the very first and
-last lines is the most useful fallback.
+When the budget cannot hold everything, the very first and last lines are the most
+useful fallback. With the default budget (8 KiB) and head/tail (15 each), short lines
+leave room for the error blocks in between. Longer ones do not: 30 lines of 270 bytes
+fill 8 KiB. An error block that does not fit in what head and tail leave is dropped,
+although head and tail could shrink further.
 
 ## Profiles
 
@@ -78,8 +106,8 @@ is identical. `test` changes two things:
   whether it sits below the header (`go test`) or above it (`go test -v`). The
   passing tests still collapse into `[... N lines omitted ...]`.
 
-Everything else is unchanged: pare still only **selects** verbatim lines (it
-never summarizes, counts, or emits JSON), still honors `--budget-bytes` /
+Everything else is unchanged: pare still only **selects** lines and cuts long ones
+(it never summarizes, counts, or emits JSON), still honors `--budget-bytes` /
 `--tee`, and still never reads the upstream exit code. An explicit `--match`
 still wins as the matcher; the profile's block behavior applies either way.
 

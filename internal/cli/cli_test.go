@@ -63,6 +63,29 @@ func TestFilter_TruncatesLargeInput(t *testing.T) {
 	}
 }
 
+func TestFilter_DefaultBudgetHoldsForLongLines(t *testing.T) {
+	var progress strings.Builder
+	for i := 0; i <= 10000; i++ {
+		fmt.Fprintf(&progress, "\r\x1b[2Kdownloading %d/10000", i)
+	}
+	for name, in := range map[string]string{
+		"one line of 5 MB":  strings.Repeat("x", 5_000_000),
+		"progress over \\r": "start\n" + progress.String() + "\ndone\n",
+	} {
+		// A literal pattern, because the built-in one is slow on 5 MB under -race.
+		out, err := run([]string{"--match", "ERROR"}, in)
+		if err != nil {
+			t.Fatalf("%s: unexpected error: %v", name, err)
+		}
+		if ceiling := budget.Defaults().BudgetBytes; len(out) > ceiling {
+			t.Errorf("%s: output has %d bytes, over the default budget of %d", name, len(out), ceiling)
+		}
+		if !strings.Contains(out, " bytes omitted ...]") {
+			t.Errorf("%s: no marker for the bytes left out", name)
+		}
+	}
+}
+
 func TestFilter_TeeWritesFullInputAndMarkerReferencesIt(t *testing.T) {
 	dir := t.TempDir()
 	teePath := filepath.Join(dir, "full.log")
@@ -345,6 +368,9 @@ func TestHelp_ReportsBudgetDefaultsAndProfiles(t *testing.T) {
 		fmt.Sprintf("--context int .*(default %d)", d.Context),
 		"--profile string .*extraction profile: " + budget.ProfileHelp(),
 		"an error line is a line that matches:\n  " + budget.DefaultPattern + "\n",
+		fmt.Sprintf("a line longer than 1/%d of the budget and than %d bytes", budget.LineShare, budget.MinLineBytes),
+		fmt.Sprintf("the first and last %d lines are always kept", budget.FloorLines),
+		fmt.Sprintf("never exceeds a budget of %d bytes or more", budget.CeilingHoldsFrom),
 	} {
 		// cobra pads flag columns; `.*` in want survives QuoteMeta as a wildcard.
 		re := regexp.MustCompile(strings.ReplaceAll(regexp.QuoteMeta(want), `\.\*`, `.*`))

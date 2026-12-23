@@ -194,10 +194,8 @@ func TestPare_FloorShrinkUnderTinyBudget(t *testing.T) {
 }
 
 func TestPare_FloorPassthroughIsNotReportedTruncated(t *testing.T) {
-	// A few but very long lines: head+tail already spans every line, yet the
-	// bytes exceed the budget. The shrink loop bottoms out at the floor and
-	// returns the whole input verbatim, which the Result used to report as
-	// truncated.
+	// Head and tail span every line, no line is long enough to be cut, and the
+	// budget is too small for the floor: the output is the input.
 	in := []byte(strings.Repeat(strings.Repeat("x", 100)+"\n", 4)) // 4 lines × 101 bytes
 	res := Pare(in, Options{BudgetBytes: 50, Head: 15, Tail: 15, Matchers: defaultMatchers(t)})
 	if res.Truncated {
@@ -208,6 +206,114 @@ func TestPare_FloorPassthroughIsNotReportedTruncated(t *testing.T) {
 	}
 	if res.OmittedLines != 0 || res.KeptLines != res.InputLines {
 		t.Fatalf("no line was dropped, counts should reflect that: %+v", res)
+	}
+}
+
+func TestPare_LongLinesStayWithinTheBudget(t *testing.T) {
+	var progress strings.Builder
+	for i := 0; i <= 2000; i++ {
+		fmt.Fprintf(&progress, "\r\x1b[2Kdownloading %d/2000", i)
+	}
+	long := strings.Repeat(strings.Repeat("z", 3000)+"\n", 20)
+	for name, tc := range map[string]struct {
+		in   string
+		want []string
+	}{
+		"one line":           {"first " + strings.Repeat("x", 50_000) + " last", []string{"first ", " last"}},
+		"progress over \\r":  {"start\n" + progress.String() + "\ndone\n", []string{"start\n", " 2000/2000\ndone\n"}},
+		"every line is long": {long + "error: boom\n" + long, []string{"error: boom\n"}},
+	} {
+		for _, tee := range []string{"", "/tmp/full.log"} {
+			opts := Defaults()
+			opts.Matchers = defaultMatchers(t)
+			opts.TeePath = tee
+			res := Pare([]byte(tc.in), opts)
+			if len(res.Output) > opts.BudgetBytes {
+				t.Errorf("%s, tee %q: output has %d bytes, over the budget of %d", name, tee, len(res.Output), opts.BudgetBytes)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(string(res.Output), want) {
+					t.Errorf("%s, tee %q: missing %q", name, tee, want)
+				}
+			}
+			assertInvariants(t, []byte(tc.in), opts, res)
+		}
+	}
+}
+
+func TestPare_LongErrorLineKeepsTheTextAroundTheMatch(t *testing.T) {
+	// The only match is far from both ends of a line that is itself far from both
+	// ends of the log, so the line has to be matched before it is cut.
+	pad := strings.Repeat("pad ", 5000)
+	for _, msg := range []string{
+		"TypeError: x is not a function",
+		"\x1b[31merror\x1b[0m: \x1b[1mdisk full\x1b[0m",
+		"エラー error: ディスクがいっぱいです",
+	} {
+		in := buried(pad + msg + " " + pad)
+		for _, tee := range []string{"", "/" + strings.Repeat("d", 600)} { // two markers with this path take more than 1/8 of the budget
+			opts := Options{BudgetBytes: 8192, Head: 3, Tail: 3, Context: 1, Matchers: defaultMatchers(t), TeePath: tee}
+			res := Pare(in, opts)
+			if !strings.Contains(string(res.Output), msg) {
+				t.Errorf("message not kept: %q\n%s", msg, res.Output)
+			}
+			assertInvariants(t, in, opts, res)
+		}
+	}
+}
+
+func TestPare_LongLineCutAtEveryPlaceOfTheMatch(t *testing.T) {
+	// The text around the match meets the kept start or the kept end of the line at
+	// some of these places. The second pattern matches to the end of the line.
+	const width = 3000
+	for _, pattern := range []string{`error`, `error.*`} {
+		opts := Options{BudgetBytes: CeilingHoldsFrom, Head: 3, Tail: 3, Matchers: []*regexp.Regexp{regexp.MustCompile(pattern)}}
+		for i := 0; i <= width; i += 5 {
+			in := []byte(strings.Repeat("x", i) + "error" + strings.Repeat("y", width-i))
+			assertInvariants(t, in, opts, Pare(in, opts))
+		}
+	}
+}
+
+func TestPare_LongLineKeepsTheFirstMatchOfAllMatchers(t *testing.T) {
+	pad := strings.Repeat("pad ", 5000)
+	res := Pare([]byte(pad+"ALPHA "+pad+"OMEGA "+pad), Options{
+		BudgetBytes: 8192, Head: 3, Tail: 3,
+		Matchers: []*regexp.Regexp{regexp.MustCompile("ALPHA"), regexp.MustCompile("OMEGA")},
+	})
+	if !strings.Contains(string(res.Output), "ALPHA") {
+		t.Fatalf("the first match in the line is in a gap:\n%s", res.Output)
+	}
+}
+
+func TestPare_LongLineWhoseMatchIsKeptHasOneGap(t *testing.T) {
+	pad := strings.Repeat("pad ", 5000)
+	for _, line := range []string{"error: early " + pad, pad + " late error", pad} {
+		res := Pare(buried(line), Options{BudgetBytes: 4096, Matchers: []*regexp.Regexp{regexp.MustCompile(`error|^pad`)}})
+		if got := strings.Count(string(res.Output), "bytes omitted"); got != 1 {
+			t.Errorf("%.12q…: %d gaps, want 1:\n%s", line, got, res.Output)
+		}
+	}
+}
+
+func TestPare_ByteMarkerNamesTheTeePath(t *testing.T) {
+	in := strings.Repeat("a", 6000) + strings.Repeat("b", 6000)
+	for tee, want := range map[string]string{
+		"":              strings.Repeat("a", 497) + "[... 11006 bytes omitted ...]" + strings.Repeat("b", 497),
+		"/tmp/full.log": strings.Repeat("a", 486) + "[... 11028 bytes omitted (full: /tmp/full.log) ...]" + strings.Repeat("b", 486),
+	} {
+		res := Pare([]byte(in), Options{BudgetBytes: 8192, Head: 15, Tail: 15, TeePath: tee})
+		if string(res.Output) != want {
+			t.Errorf("tee %q:\n got %s\nwant %s", tee, res.Output, want)
+		}
+	}
+}
+
+func TestPare_DropsNoLineWhenCuttingTheLongOnesIsEnough(t *testing.T) {
+	in := buried(strings.Repeat("x", 20000))
+	res := Pare(in, Options{BudgetBytes: 8192, Head: 3, Tail: 3, Matchers: defaultMatchers(t)})
+	if res.OmittedLines != 0 || !res.Truncated {
+		t.Fatalf("want every line kept and one of them cut, got %d omitted, truncated = %v", res.OmittedLines, res.Truncated)
 	}
 }
 
@@ -436,7 +542,7 @@ func TestLayout_MarkerLenMatchesMarker(t *testing.T) {
 	for _, tee := range []string{"", "/tmp/full.log"} {
 		lay := newLayout(nil, false, tee)
 		for _, k := range []int{1, 2, 9, 10, 11, 99, 100, 101, 999, 1000, 12345, 1 << 30} {
-			if got, want := lay.markerLen(k), len(marker(k, tee)); got != want {
+			if got, want := lay.markerLen(k), len(marker(k, "line", tee)); got != want {
 				t.Fatalf("markerLen(%d, tee=%q) = %d, want %d", k, tee, got, want)
 			}
 		}

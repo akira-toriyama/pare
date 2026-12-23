@@ -70,23 +70,24 @@ make 2>&1 | pare --budget-bytes 4096 --tee /tmp/build.log --match 'WARN|deprecat
 
 **The contract is `pare --help`**, printed by the binary rather than kept here:
 when to use pare and when not to, every flag with its default, the built-in
-error pattern, the omission marker, the exit codes, and what goes to stdout and
+error pattern, the omission markers, the exit codes, and what goes to stdout and
 to stderr.
 
 **Compatibility.** These change only with a new major version: the flags, the exit
-codes, the form of the omission marker, and the split between stdout and stderr. A
-minor version can add a flag or a profile. The built-in error pattern, the default
-budget and which lines a budget keeps can change in any version.
+codes, the form of the two omission markers, and the split between stdout and stderr.
+A minor version can add a flag or a profile. The built-in error pattern, the default
+budget, which lines a budget keeps and where a long line is cut can change in any
+version.
 
 pare has no configuration file. An agent adds `2>&1 | pare` to the command
 whose log it wants trimmed.
 
 ## How it works
 
-pare reserves head and tail, adds error blocks oldest-first, and — when over
-budget — shrinks context, then drops error blocks from the back, then shrinks
-head/tail toward a floor. The full policy, and what `--profile test` selects,
-is in [docs/algorithm.md](docs/algorithm.md). Deliberate limits are in
+pare cuts the middle out of very long lines, reserves head and tail, adds error
+blocks oldest-first, and — when over budget — shrinks context, then drops error
+blocks from the back, then shrinks head/tail toward a floor. The full policy, and
+what `--profile test` selects, is in [docs/algorithm.md](docs/algorithm.md). Deliberate limits are in
 [docs/non-goals.md](docs/non-goals.md).
 
 ## Development

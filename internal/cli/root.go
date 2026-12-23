@@ -74,7 +74,17 @@ func newRootCmd() *cobra.Command {
 			"Reads stdin and writes a trimmed version to stdout that fits within a byte\n" +
 			"budget, keeping the first lines (head), the last lines (tail), and any lines\n" +
 			"matching error patterns (with surrounding context) — the middle a blind\n" +
-			"`| tail` would throw away. Gaps are shown as `[... N lines omitted ...]`.\n\n" +
+			"`| tail` would throw away. Gaps are shown as `[... N lines omitted ...]`.\n" +
+			"Input that fits the budget is printed unchanged.\n\n" +
+			fmt.Sprintf("Over the budget, a line longer than 1/%d of the budget and than %d bytes is cut.\n"+
+				"It keeps its start, its end and the text around its first error match, and each\n"+
+				"gap in it is shown as `[... N bytes omitted ...]`. If the output is still over\n"+
+				"the budget, the context goes first, then the latest error lines, then lines of\n"+
+				"the head and the tail.\n\n", budget.LineShare, budget.MinLineBytes) +
+			fmt.Sprintf("The output never exceeds a budget of %d bytes or more. It can exceed a smaller\n"+
+				"one, because the first and last %d lines are always kept (fewer if --head or\n"+
+				"--tail is lower). A long --tee path raises that number and the length at which\n"+
+				"a line is cut, because each marker names the file.\n\n", budget.CeilingHoldsFrom, budget.FloorLines) +
 			"Use pare on a log: the output of a build, a test run or a CI job. Do not use\n" +
 			"it on text that is read in full, such as a diff, a file or a `--help` page.\n" +
 			"pare cuts lines from such text, and the reader has to fetch them again.\n\n" +
@@ -96,7 +106,7 @@ func newRootCmd() *cobra.Command {
 			"  npm run build 2>&1 | pare\n\n" +
 			"  # test runs: keep the whole failing assertion block, collapse passes\n" +
 			"  go test -v ./... 2>&1 | pare --profile test\n\n" +
-			"  # tighter budget, capture the full log, add an extra matcher\n" +
+			"  # tighter budget, capture the full log, replace the error pattern\n" +
 			"  make 2>&1 | pare --budget-bytes 4096 --tee /tmp/build.log --match WARN\n\n" +
 			"  # keep upstream failure visible to the shell\n" +
 			"  set -o pipefail; go test ./... 2>&1 | pare",
@@ -110,8 +120,8 @@ func newRootCmd() *cobra.Command {
 
 	d := budget.Defaults()
 	root.Flags().IntVar(&cfg.budgetBytes, "budget-bytes", d.BudgetBytes, "byte ceiling for the output (0 disables the budget)")
-	root.Flags().IntVar(&cfg.head, "head", d.Head, "lines to always keep from the top")
-	root.Flags().IntVar(&cfg.tail, "tail", d.Tail, "lines to always keep from the bottom")
+	root.Flags().IntVar(&cfg.head, "head", d.Head, fmt.Sprintf("lines to keep from the top; a short budget lowers this, to %d at the least", budget.FloorLines))
+	root.Flags().IntVar(&cfg.tail, "tail", d.Tail, fmt.Sprintf("lines to keep from the bottom; a short budget lowers this, to %d at the least", budget.FloorLines))
 	root.Flags().IntVar(&cfg.context, "context", d.Context, "lines of context to keep around each matched line")
 	root.Flags().StringArrayVar(&cfg.match, "match", nil, "error-line regex in RE2 syntax (repeatable); replaces the built-in pattern")
 	root.Flags().StringVar(&cfg.profile, "profile", "", "extraction profile: "+budget.ProfileHelp())

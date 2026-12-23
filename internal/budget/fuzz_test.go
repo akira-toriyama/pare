@@ -3,14 +3,22 @@ package budget
 import (
 	"bytes"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
-var markerRe = regexp.MustCompile(`^\[\.\.\. \d+ lines? omitted( \(full: .*\))? \.\.\.\]$`)
+var (
+	lineMarkerRe = regexp.MustCompile(`^\[\.\.\. \d+ lines? omitted( \(full: .*\))? \.\.\.\]$`)
+	byteMarkerRe = regexp.MustCompile(`\[\.\.\. (\d+) bytes omitted( \(full: .*?\))? \.\.\.\]`)
+)
 
-// assertInvariants checks pare's contract: input that fits comes back
-// byte-identical, and every line that is not a marker is a line of the input.
+// assertInvariants checks pare's contract. Input that fits comes back byte-identical.
+// Over budget, every line that is not a marker is a line of the input, whole or with
+// marked gaps, and no such line is longer than the lineLimit. From CeilingHoldsFrom
+// up, the output is within the budget.
 func assertInvariants(t *testing.T, input []byte, opts Options, res Result) {
 	t.Helper()
 	if opts.BudgetBytes == 0 || len(input) <= opts.BudgetBytes {
@@ -22,18 +30,60 @@ func assertInvariants(t *testing.T, input []byte, opts Options, res Result) {
 	if res.OmittedLines < 0 || res.KeptLines < 0 {
 		t.Fatalf("negative counts: %+v", res)
 	}
-	inputLines := make(map[string]bool)
+	if res.Truncated == bytes.Equal(res.Output, input) {
+		t.Fatalf("Truncated = %v, but output equals input: %v", res.Truncated, !res.Truncated)
+	}
+	limit := lineLimit(opts.BudgetBytes, opts.TeePath)
+	if opts.BudgetBytes >= LineShare*lineLimit(0, opts.TeePath) && len(res.Output) > opts.BudgetBytes {
+		t.Fatalf("output has %d bytes, over the budget of %d", len(res.Output), opts.BudgetBytes)
+	}
+	whole := make(map[string]bool)
+	var long []string
 	for _, ln := range strings.Split(string(input), "\n") {
-		inputLines[ln] = true
+		whole[ln] = true
+		if len(ln) > limit {
+			long = append(long, ln)
+		}
 	}
 	for _, ln := range strings.Split(string(res.Output), "\n") {
-		if markerRe.MatchString(ln) {
+		if lineMarkerRe.MatchString(ln) {
 			continue
 		}
-		if !inputLines[ln] {
-			t.Fatalf("output line was not present in the input: %q", ln)
+		if len(ln) > limit {
+			t.Fatalf("output line has %d bytes, over the limit of %d: %q", len(ln), limit, ln)
+		}
+		if !whole[ln] && !slices.ContainsFunc(long, func(in string) bool { return isCutOf(ln, in, opts.Matchers) }) {
+			t.Fatalf("output line is neither an input line nor a cut one: %q", ln)
 		}
 	}
+}
+
+// isCutOf reports whether out is in with marked gaps: the text between the markers is
+// at the offsets their counts give, each marker is shorter than its gap, no gap starts
+// or ends inside a UTF-8 character or a terminal escape, and the start of the first
+// match is not in a gap.
+func isCutOf(out, in string, matchers []*regexp.Regexp) bool {
+	escapes := ansiEscape.FindAllStringIndex(in, -1)
+	match := rawOffset(escapes, firstMatch(visibleLines([]string{in})[0], matchers).start)
+	insideEscape := func(p int) bool {
+		return slices.ContainsFunc(escapes, func(e []int) bool { return e[0] < p && p < e[1] })
+	}
+	pos, prev := 0, 0 // in in, in out
+	for _, m := range byteMarkerRe.FindAllStringSubmatchIndex(out, -1) {
+		text := out[prev:m[0]]
+		if !strings.HasPrefix(in[pos:], text) {
+			return false
+		}
+		n, err := strconv.Atoi(out[m[2]:m[3]])
+		start := pos + len(text)
+		end := start + n
+		if err != nil || n <= m[1]-m[0] || end > len(in) || insideEscape(start) || insideEscape(end) ||
+			(start <= match && match < end) {
+			return false
+		}
+		pos, prev = end, m[1]
+	}
+	return in[pos:] == out[prev:] && (!utf8.ValidString(in) || utf8.ValidString(out))
 }
 
 // fuzzPare clamps the ints because the fuzzer often tries extremes such as
@@ -52,6 +102,14 @@ func fuzzPare(re *regexp.Regexp, ext Extent) func(t *testing.T, input []byte, bu
 	}
 }
 
+// longLineInputs are over a budget of CeilingHoldsFrom because of their long lines.
+var longLineInputs = []string{
+	strings.Repeat("x", 5000),
+	strings.Repeat(strings.Repeat("y", 700)+"\n", 6),
+	strings.Repeat("\x1b[32m日本語\x1b[0m ", 200) + "error: 壊れた\r" + strings.Repeat("\x1b]8;;http://e/\x07é\x1b]8;;\x07", 200) + "\n",
+	strings.Repeat("ok\n", 50) + "--- FAIL: TestX\n\t" + strings.Repeat("got ", 800) + "\n" + strings.Repeat("ok\n", 50),
+}
+
 func FuzzPare(f *testing.F) {
 	for _, s := range []string{
 		"", "a", "a\n", "a\nb\nc\n", "hello\nERROR: boom\nworld\n",
@@ -59,6 +117,9 @@ func FuzzPare(f *testing.F) {
 		strings.Repeat("line\n", 50) + "\x1b[31merror\x1b[0m: boom\n" + strings.Repeat("line\n", 50),
 	} {
 		f.Add([]byte(s), 100, 3, 3, 1)
+	}
+	for _, s := range longLineInputs {
+		f.Add([]byte(s), CeilingHoldsFrom, 3, 3, 1)
 	}
 	f.Fuzz(fuzzPare(regexp.MustCompile(DefaultPattern), ExtentLine))
 }
@@ -73,6 +134,9 @@ func FuzzPareBlockExtent(f *testing.F) {
 		strings.Repeat("ok\n", 50) + "\x1b[31m--- FAIL: TestX\x1b[0m\n\x1b[2m\tbody\x1b[0m\n" + strings.Repeat("ok\n", 50),
 	} {
 		f.Add([]byte(s), 100, 3, 3, 2)
+	}
+	for _, s := range longLineInputs {
+		f.Add([]byte(s), CeilingHoldsFrom, 3, 3, 2)
 	}
 	f.Fuzz(fuzzPare(regexp.MustCompile(TestPattern), ExtentBlock))
 }
