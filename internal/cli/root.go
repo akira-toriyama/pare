@@ -82,11 +82,16 @@ func newRootCmd() *cobra.Command {
 			"with `2>&1` and use `set -o pipefail` if the upstream exit code matters.\n\n" +
 			"Without --match and --profile, an error line is a line that matches:\n" +
 			"  " + budget.DefaultPattern + "\n\n" +
+			fmt.Sprintf("--tee opens its file before pare reads stdin, and empties a file that is\n"+
+				"already there. If the file cannot be opened, pare exits %[1]d and reads nothing.\n"+
+				"The input is written as it arrives: if pare is stopped, the file holds the\n"+
+				"input read so far. If a write fails, pare still prints the trimmed text,\n"+
+				"names no file in the markers, and exits %[1]d.\n\n", codeInternal) +
 			fmt.Sprintf("Exit codes: %d pare ran, whatever the producer's result was · %d usage (an\n"+
 				"unknown flag, a negative number, an invalid --match regex, an unknown\n"+
-				"--profile) · %d I/O (stdin could not be read, or stdout or the --tee file\n"+
-				"could not be written). An error is one line on stderr; stdout carries only\n"+
-				"the trimmed text.", codeOK, codeUsage, codeInternal),
+				"--profile) · %d I/O (stdin could not be read, stdout could not be written,\n"+
+				"or the --tee file could not be opened or written). An error is one line on\n"+
+				"stderr; stdout carries only the trimmed text.", codeOK, codeUsage, codeInternal),
 		Example: "  # keep a build's errors visible instead of a blind tail\n" +
 			"  npm run build 2>&1 | pare\n\n" +
 			"  # test runs: keep the whole failing assertion block, collapse passes\n" +
@@ -110,7 +115,7 @@ func newRootCmd() *cobra.Command {
 	root.Flags().IntVar(&cfg.context, "context", d.Context, "lines of context to keep around each matched line")
 	root.Flags().StringArrayVar(&cfg.match, "match", nil, "error-line regex in RE2 syntax (repeatable); replaces the built-in pattern")
 	root.Flags().StringVar(&cfg.profile, "profile", "", "extraction profile: "+budget.ProfileHelp())
-	root.Flags().StringVar(&cfg.tee, "tee", "", "write the full, untruncated input to this file and reference it in markers")
+	root.Flags().StringVar(&cfg.tee, "tee", "", "write the full, untruncated input to this file as it arrives, and name the file in markers")
 
 	root.Version = version.Get().Human()
 	root.SetVersionTemplate("pare {{.Version}}\n")
@@ -167,28 +172,64 @@ func resolveOptions(cfg filterConfig) (budget.Options, error) {
 	}, nil
 }
 
-// runFilter resolves the options before it reads, so a bad flag fails at once
-// and not after the producer has finished.
+// runFilter resolves the options and opens the --tee file before it reads, so a
+// bad flag or path fails at once and not after the producer has finished. The
+// options come first: a usage error must not empty an existing --tee file.
 func runFilter(cmd *cobra.Command, cfg filterConfig) error {
 	opts, err := resolveOptions(cfg)
 	if err != nil {
 		return err
 	}
 
-	input, err := io.ReadAll(cmd.InOrStdin())
+	stdin := cmd.InOrStdin()
+	tee := &teeFile{}
+	if opts.TeePath != "" {
+		if tee.f, err = os.OpenFile(opts.TeePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644); err != nil {
+			return internalErr("opening the --tee file: %v", err)
+		}
+		stdin = io.TeeReader(stdin, tee)
+	}
+
+	input, err := io.ReadAll(stdin)
+	teeErr := tee.close()
 	if err != nil {
 		return internalErr("reading stdin: %v", err)
 	}
-
-	if opts.TeePath != "" {
-		if err := os.WriteFile(opts.TeePath, input, 0o644); err != nil {
-			return internalErr("writing --tee file %q: %v", opts.TeePath, err)
-		}
+	if teeErr != nil {
+		opts.TeePath = "" // a marker must not call an incomplete file the full input
 	}
 
 	res := budget.Pare(input, opts)
 	if _, err := cmd.OutOrStdout().Write(res.Output); err != nil {
 		return internalErr("writing stdout: %v", err)
 	}
+	if teeErr != nil {
+		return internalErr("the --tee file is incomplete: %v", teeErr)
+	}
 	return nil
+}
+
+// teeFile receives stdin while it is read. Write reports success after a failed
+// write and leaves the error to close: an error from Write would end the read
+// and lose the rest of the producer's output.
+type teeFile struct {
+	f   *os.File // nil without --tee
+	err error
+}
+
+func (t *teeFile) Write(p []byte) (int, error) {
+	if t.err == nil {
+		_, t.err = t.f.Write(p)
+	}
+	return len(p), nil
+}
+
+func (t *teeFile) close() error {
+	if t.f == nil {
+		return nil
+	}
+	if err := t.f.Close(); t.err == nil {
+		t.err = err
+	}
+	return t.err
 }
