@@ -145,3 +145,5 @@ title = "Fixes"
 [[note.sections]]
 author = 'dependabot[bot]'
 title = "Dependencies"
+
+# Canary for the taplo caller (t-727j). Never merged.
