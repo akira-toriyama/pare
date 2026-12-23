@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/iotest"
 
 	"github.com/akira-toriyama/pare/internal/budget"
 )
@@ -80,29 +83,104 @@ func TestFilter_TeeWritesFullInputAndMarkerReferencesIt(t *testing.T) {
 	}
 }
 
-func TestFilter_TeeWriteFailureIsInternalError(t *testing.T) {
-	// A missing parent directory fails the write on every OS and for every user.
-	// stdout must stay empty: a reader downstream cannot tell a partial result
-	// from a whole one.
-	unwritable := filepath.Join(t.TempDir(), "nope", "full.log")
-	out, err := run([]string{"--tee", unwritable}, "a\nb\nc\n")
-	assertExitCode(t, err, codeInternal)
+func TestExecute_TeeOpenFailureReadsNoStdin(t *testing.T) {
+	// A missing parent directory fails the open on every OS and for every user.
+	unopenable := filepath.Join(t.TempDir(), "nope", "full.log")
+	stdin := readerFunc(func([]byte) (int, error) {
+		t.Error("stdin was read before the --tee file was opened")
+		return 0, io.EOF
+	})
+	code, out, errb := runExecute([]string{"--tee", unopenable}, stdin)
+	if code != codeInternal {
+		t.Fatalf("exit = %d, want %d", code, codeInternal)
+	}
 	if out != "" {
-		t.Fatalf("stdout must be empty when --tee fails, got %q", out)
+		t.Fatalf("nothing was read, so stdout must be empty, got %q", out)
+	}
+	if !strings.Contains(errb, unopenable) {
+		t.Fatalf("diagnostic must name the path, got %q", errb)
 	}
 }
 
+func TestExecute_TeeWriteFailureKeepsOutput(t *testing.T) {
+	// The --tee path is a named pipe whose read end closes while pare reads
+	// stdin, so one write succeeds and the next one fails.
+	teePath := filepath.Join(t.TempDir(), "full.fifo")
+	if err := syscall.Mkfifo(teePath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A raw descriptor: a read that finds nothing returns an error on every OS,
+	// where an os.File waits for data on Linux.
+	r, err := syscall.Open(teePath, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const first = "line0000\n"
+	breakPipe := readerFunc(func([]byte) (int, error) {
+		got := make([]byte, len(first))
+		if n, err := syscall.Read(r, got); err != nil || string(got[:max(n, 0)]) != first {
+			// r stays open, and the input is smaller than a pipe's buffer: a pare
+			// that opens and writes the pipe after this point must not block.
+			t.Errorf("--tee received %q (%v) while stdin was open, want %q", got[:max(n, 0)], err, first)
+			return 0, io.EOF
+		}
+		syscall.Close(r)
+		return 0, io.EOF
+	})
+	stdin := io.MultiReader(strings.NewReader(first), breakPipe, strings.NewReader(numbered(200)))
+
+	code, out, errb := runExecute([]string{"--budget-bytes", "400", "--tee", teePath}, stdin)
+	if code != codeInternal {
+		t.Fatalf("exit = %d, want %d", code, codeInternal)
+	}
+	for _, want := range []string{"line0000", "line0200", "omitted"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("stdout must carry the trimmed input, missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "(full:") {
+		t.Fatalf("a marker names an incomplete file as the full input:\n%s", out)
+	}
+	if !strings.Contains(errb, "--tee") {
+		t.Fatalf("diagnostic must name --tee, got %q", errb)
+	}
+}
+
+func TestExecute_StdinErrorKeepsTeeFile(t *testing.T) {
+	teePath := filepath.Join(t.TempDir(), "full.log")
+	const read = "one\ntwo\n"
+	stdin := io.MultiReader(strings.NewReader(read), iotest.ErrReader(errors.New("boom")))
+	code, _, errb := runExecute([]string{"--tee", teePath}, stdin)
+	if code != codeInternal {
+		t.Fatalf("exit = %d, want %d", code, codeInternal)
+	}
+	if !strings.Contains(errb, "boom") {
+		t.Fatalf("diagnostic must carry the read error, got %q", errb)
+	}
+	got, err := os.ReadFile(teePath)
+	if err != nil {
+		t.Fatalf("tee file not written: %v", err)
+	}
+	if string(got) != read {
+		t.Fatalf("tee file = %q, want what was read before the error %q", got, read)
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
 // runExecute goes through execute, where run stops at the command: only here are
 // the exit code and the split between stdout and stderr visible.
-func runExecute(args []string, stdin string) (code int, stdout, stderr string) {
+func runExecute(args []string, stdin io.Reader) (code int, stdout, stderr string) {
 	var out, errb bytes.Buffer
-	code = execute(args, strings.NewReader(stdin), &out, &errb)
+	code = execute(args, stdin, &out, &errb)
 	return code, out.String(), errb.String()
 }
 
 func TestExecute_ContractAndExitMapping(t *testing.T) {
 	t.Run("valid subcommand exits ok on stdout", func(t *testing.T) {
-		code, out, _ := runExecute([]string{"version"}, "")
+		code, out, _ := runExecute([]string{"version"}, strings.NewReader(""))
 		if code != codeOK {
 			t.Fatalf("exit = %d, want %d", code, codeOK)
 		}
@@ -111,7 +189,7 @@ func TestExecute_ContractAndExitMapping(t *testing.T) {
 		}
 	})
 	t.Run("validation error -> exit 2, diagnostic on stderr, stdout pure", func(t *testing.T) {
-		code, out, errb := runExecute([]string{"--match", "("}, "data\n")
+		code, out, errb := runExecute([]string{"--match", "("}, strings.NewReader("data\n"))
 		if code != codeUsage {
 			t.Fatalf("exit = %d, want %d", code, codeUsage)
 		}
@@ -124,7 +202,7 @@ func TestExecute_ContractAndExitMapping(t *testing.T) {
 	})
 	t.Run("unknown flag -> bare cobra error maps to usage", func(t *testing.T) {
 		// cobra's own error carries no exit code, so it takes the fallback.
-		code, _, errb := runExecute([]string{"--nope"}, "")
+		code, _, errb := runExecute([]string{"--nope"}, strings.NewReader(""))
 		if code != codeUsage {
 			t.Fatalf("exit = %d, want %d", code, codeUsage)
 		}
