@@ -15,7 +15,7 @@ const (
 	// MinLineBytes is the least a line is cut to. Below it, a small budget would cut
 	// the ordinary error lines that carry a path and a message.
 	MinLineBytes = 256
-	// CeilingHoldsFrom is the smallest budget the output never exceeds, for a call
+	// CeilingHoldsFrom is the budget from which up the output is sure to fit, for a call
 	// without a TeePath. From here on lineLimit is the budget's share, not the
 	// minimum. A TeePath raises the minimum, and this number LineShare times as much.
 	CeilingHoldsFrom = LineShare * MinLineBytes
