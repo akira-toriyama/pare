@@ -9,12 +9,15 @@ deterministic, no I/O — so it is unit-tested directly.
 - `BudgetBytes` — the byte ceiling for the output.
 - `Head` / `Tail` — lines always kept from the top / bottom.
 - `Context` — lines kept on each side of a matched region.
-- `Matchers` — regexes that mark a line as "error-ish" (OR-ed together).
+- `Matchers` — regexes that mark a line as "error-ish" (OR-ed together). They see
+  each line without its terminal escapes, such as color codes and hyperlinks, so
+  `^FAIL\b` matches a red `FAIL`. The output keeps the escapes.
 - `Extent` — how a match expands into a must-keep region before `Context` is
   added. `ExtentLine` (default) keeps just the matched line; `ExtentBlock` keeps
   the contiguous, strictly-more-indented lines above and below it — the indented
   assertion body a test runner prints under (or, with `go test -v`, above) a
-  failure header. `ExtentBlock` backs the `test` profile.
+  failure header. The indentation is measured without the terminal escapes too.
+  `ExtentBlock` backs the `test` profile.
 - `TeePath` — when set, named inside omission markers.
 
 ## Policy

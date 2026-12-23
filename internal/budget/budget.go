@@ -18,8 +18,16 @@ import (
 
 // DefaultPattern matches the error-ish lines pare protects when no --match is
 // given. Word-anchored and case-insensitive so it fires on real diagnostics
-// without swallowing ordinary prose.
-const DefaultPattern = `(?i)\b(error|fail(ed|ure)?|exception|fatal|panic|abort|denied|traceback|undefined symbol|cannot find|assert)\b`
+// without swallowing ordinary prose. `\w*` takes in the class names runtimes print
+// (TypeError, NullPointerException). `ERR!` (npm) stands outside the group because
+// no word boundary follows a `!`.
+const DefaultPattern = `(?i)\b(\w*(error|exception)|fail(ed|ure)?|fatal|panic|abort|denied|traceback|undefined symbol|cannot find|assert)\b|\bERR!`
+
+// ansiEscape matches the terminal escapes tools write into a log: CSI (colors,
+// erase), OSC up to its BEL or ST (hyperlinks), and the short ones such as
+// `ESC ( B`. An unterminated CSI or OSC falls through to the last branch, which
+// takes its introducer alone, so a cut-off escape never hides the text after it.
+var ansiEscape = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[ -/]*[0-~])`)
 
 // Extent selects how a matched line expands into a must-keep region before the
 // budget machinery adds Context around it.
@@ -93,8 +101,11 @@ func Pare(input []byte, opts Options) Result {
 	lay := newLayout(lines, trailingNL, opts.TeePath)
 	fits := func(plan []span) bool { return lay.size(plan) <= opts.BudgetBytes }
 
+	// Selection reads the visible text; size and render use lines, so a kept line
+	// keeps its color bytes.
+	visible := visibleLines(lines)
 	var matchIdx []int
-	for i, ln := range lines {
+	for i, ln := range visible {
 		for _, re := range opts.Matchers {
 			if re != nil && re.MatchString(ln) {
 				matchIdx = append(matchIdx, i)
@@ -102,7 +113,7 @@ func Pare(input []byte, opts Options) Result {
 			}
 		}
 	}
-	cores := coreSpans(lines, matchIdx, opts.Extent)
+	cores := coreSpans(visible, matchIdx, opts.Extent)
 
 	h0 := clamp(opts.Head, 0, n)
 	t0 := clamp(opts.Tail, 0, n)
@@ -287,6 +298,27 @@ func baseSpans(h, t, n int) []span {
 		spans = append(spans, span{max(n-t, 0), n})
 	}
 	return mergeSpans(spans)
+}
+
+// visibleLines returns the lines as a terminal shows them. A color code defeats
+// both a `^` anchor and `\b` (the `m` that ends it is a word character), and hides
+// the indentation blockExtent measures. Lines without an escape are shared, not
+// copied; with no escape at all, lines itself is returned.
+func visibleLines(lines []string) []string {
+	var out []string
+	for i, ln := range lines {
+		if strings.IndexByte(ln, '\x1b') < 0 {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(lines)
+		}
+		out[i] = ansiEscape.ReplaceAllString(ln, "")
+	}
+	if out == nil {
+		return lines
+	}
+	return out
 }
 
 // coreSpans is the minimal must-keep span of each match. Context is added later,

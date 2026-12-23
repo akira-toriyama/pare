@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -255,15 +256,93 @@ func TestPare_DefaultPatternMatchesCommonDiagnostics(t *testing.T) {
 		"ERROR: something", "build failed", "Segmentation fault (panic)",
 		"fatal: not a git repository", "undefined symbol: _foo", "Traceback (most recent call last):",
 		"assertion failed", "permission denied",
+		"TypeError: x is not a function", "AssertionError: expected 1 to equal 2",
+		"java.lang.NullPointerException: boom", "npm ERR! code 1",
 	} {
 		if !re.MatchString(s) {
 			t.Errorf("default pattern should match %q", s)
 		}
 	}
-	for _, s := range []string{"all good", "compiled successfully", "12 passed"} {
+	for _, s := range []string{"all good", "compiled successfully", "12 passed", "0 errors", "wrote stderr!"} {
 		if re.MatchString(s) {
 			t.Errorf("default pattern should NOT match %q", s)
 		}
+	}
+}
+
+// buried puts line in the middle of 600 lines of noise, far from head and tail.
+func buried(line string) []byte {
+	return []byte(numbered(300) + line + "\n" + numbered(299))
+}
+
+// hasLine reports whether out has line as a whole line, byte for byte.
+func hasLine(out []byte, line string) bool {
+	return slices.Contains(strings.Split(string(out), "\n"), line)
+}
+
+func TestPare_KeepsColoredAndClassNamedErrors(t *testing.T) {
+	for _, line := range []string{
+		"TypeError: x is not a function",
+		"AssertionError: expected 1 to equal 2",
+		"java.lang.NullPointerException: boom",
+		"npm ERR! code 1",
+		"\x1b[0m\x1b[1m\x1b[38;5;9merror[E0308]\x1b[0m\x1b[1m: mismatched types\x1b[0m", // rustc
+		"\x1b[31mFAIL\x1b[0m src/a.test.js",                                             // jest
+		"a.c:1:2: \x1b[01;31m\x1b[Kerror: \x1b[m\x1b[Kexpected ';'",                     // gcc
+	} {
+		in := buried(line)
+		opts := Options{BudgetBytes: 1000, Head: 3, Tail: 3, Context: 1, Matchers: defaultMatchers(t)}
+		res := Pare(in, opts)
+		if !hasLine(res.Output, line) {
+			t.Errorf("line not kept byte for byte: %q\n%s", line, res.Output)
+		}
+		assertInvariants(t, in, opts, res)
+	}
+}
+
+func TestPare_MatchersSeeTheLineWithoutEscapes(t *testing.T) {
+	// A caller's --match is written against the text on the screen. The color
+	// parameters are not on it, so they must not match either.
+	line := "\x1b[33mWARN\x1b[0m: disk at 91%"
+	for _, tc := range []struct {
+		pattern string
+		want    bool
+	}{{`^WARN: disk`, true}, {`33m`, false}} {
+		res := Pare(buried(line), Options{
+			BudgetBytes: 1000, Head: 3, Tail: 3,
+			Matchers: []*regexp.Regexp{regexp.MustCompile(tc.pattern)},
+		})
+		if got := hasLine(res.Output, line); got != tc.want {
+			t.Errorf("pattern %q: kept = %v, want %v", tc.pattern, got, tc.want)
+		}
+	}
+}
+
+func TestVisibleLines_StripsEscapes(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain":                                     "plain",
+		"\x1b[1;31merror\x1b[0m: x":                 "error: x",
+		"\x1b[01;31m\x1b[Kerror":                    "error",
+		"\x1b[?25l\x1b[2Kspin":                      "spin",
+		"\x1b(B\x1b[mFAIL":                          "FAIL", // tput sgr0
+		"\x1b]8;;http://e/\x1b\\E1\x1b]8;;\x1b\\ x": "E1 x", // hyperlink closed by ST
+		"\x1b]0;title\x07error":                     "error",
+		"\x1b]8;;http://e error":                    "8;;http://e error", // unterminated: the text stays
+		"\x1b[31":                                   "31",
+		"tail\x1b":                                  "tail\x1b",
+		"\x1b[31m\xff\xfe\x1b[0m":                   "\xff\xfe",
+	} {
+		if got := visibleLines([]string{in})[0]; got != want {
+			t.Errorf("visibleLines(%q) = %q, want %q", in, got, want)
+		}
+	}
+	lines := []string{"a", "\x1b[31mb\x1b[0m", "c"}
+	visibleLines(lines)
+	if lines[1] != "\x1b[31mb\x1b[0m" {
+		t.Fatalf("visibleLines edited its input: %q", lines)
+	}
+	if plain := []string{"a", "b"}; &visibleLines(plain)[0] != &plain[0] {
+		t.Fatalf("lines without an escape must not be copied")
 	}
 }
 
