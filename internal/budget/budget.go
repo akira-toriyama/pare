@@ -39,15 +39,14 @@ const (
 	// ExtentBlock also keeps the contiguous, strictly-more-indented (non-blank)
 	// lines immediately above and below the match — the assertion body a test
 	// runner prints under (or, with `go test -v`, above) a failure header — as
-	// one unit. It selects input lines and edits none, so pare's contract that
-	// every kept line is byte-identical holds.
+	// one unit.
 	ExtentBlock
 )
 
-// floorLines is the minimum head/tail auto-shrink will leave, unless the caller
-// asked for fewer. A budget too small even for that is exceeded: output over
-// budget is more use to the reader than none.
-const floorLines = 3
+// FloorLines is the minimum head/tail auto-shrink will leave, unless the caller
+// asked for fewer. A budget too small even for that is exceeded, which takes one
+// below CeilingHoldsFrom: output over budget is more use to the reader than none.
+const FloorLines = 3
 
 // Options configures a Pare call. The zero value has no budget, so it returns the
 // input unchanged.
@@ -70,8 +69,9 @@ func Defaults() Options {
 }
 
 // Result reports what Pare produced. Output is the truncated (or, when it
-// already fit, untouched) text. The counts are of real input lines, excluding
-// the omission-marker lines Pare inserts.
+// already fit, untouched) text, and Truncated says that it differs from the input.
+// The counts are of real input lines, excluding the omission-marker lines Pare
+// inserts. A line cut in the middle counts as kept.
 type Result struct {
 	Output       []byte
 	Truncated    bool
@@ -85,8 +85,10 @@ type span struct{ start, end int }
 
 // Pare fits input within opts.BudgetBytes. Input that already fits is returned
 // unchanged, so piping a small result through pare costs nothing. Over budget,
-// what is given up goes in this order: context, then error blocks from the back
-// (later errors often follow from the first), then head/tail down to the floor.
+// what is given up goes in this order: the middle of each long line, then context,
+// then error blocks from the back (later errors often follow from the first), then
+// head/tail down to the floor. Long lines come first because no choice of lines can
+// fit one that is longer than the budget.
 //
 // Candidate plans are measured with layout.size and only the chosen one is
 // rendered: rendering every one took 38 seconds on a log of 40,000 lines.
@@ -98,11 +100,9 @@ func Pare(input []byte, opts Options) Result {
 
 	lines, trailingNL := splitLines(input)
 	n := len(lines)
-	lay := newLayout(lines, trailingNL, opts.TeePath)
-	fits := func(plan []span) bool { return lay.size(plan) <= opts.BudgetBytes }
 
-	// Selection reads the visible text; size and render use lines, so a kept line
-	// keeps its color bytes.
+	// Selection reads the visible text of the whole line; the layout holds the lines
+	// as they are written, cut and with their color bytes.
 	visible := visibleLines(lines)
 	var matchIdx []int
 	for i, ln := range visible {
@@ -115,10 +115,24 @@ func Pare(input []byte, opts Options) Result {
 	}
 	cores := coreSpans(visible, matchIdx, opts.Extent)
 
+	lay := newLayout(cutLongLines(lines, visible, matchIdx, opts), trailingNL, opts.TeePath)
+	fits := func(plan []span) bool { return lay.size(plan) <= opts.BudgetBytes }
+	render := func(plan []span) Result {
+		res := lay.render(plan, n)
+		res.Truncated = !bytes.Equal(res.Output, input)
+		return res
+	}
+
+	// Cutting the long lines can be enough. Past this check the whole input does not
+	// fit, which Phase B relies on.
+	if whole := []span{{0, n}}; fits(whole) {
+		return render(whole)
+	}
+
 	h0 := clamp(opts.Head, 0, n)
 	t0 := clamp(opts.Tail, 0, n)
-	floorH := min(h0, floorLines)
-	floorT := min(t0, floorLines)
+	floorH := min(h0, FloorLines)
+	floorT := min(t0, FloorLines)
 	maxCtx := max(opts.Context, 0)
 	if len(cores) == 0 {
 		maxCtx = 0 // every context gives the same plan
@@ -133,13 +147,13 @@ func Pare(input []byte, opts Options) Result {
 		// whose marker can outweigh the lines it replaces), so this is a scan.
 		for c := maxCtx; c >= 0; c-- {
 			if plan := combine(base, expandBlocks(cores, c, n)); fits(plan) {
-				return lay.render(plan, n)
+				return render(plan)
 			}
 		}
 
 		// Phase B: context 0, discard error blocks from the back (newest first);
 		// k == 0 is head/tail alone. Dropping the last block never grows the
-		// output unless the plan with it was the whole input (which cannot fit),
+		// output unless the plan with it was the whole input (which does not fit),
 		// so fits is monotone in k and the largest fitting k is found by bisection.
 		blocks0 := expandBlocks(cores, 0, n)
 		fitsK := func(k int) bool { return fits(combine(base, blocks0[:k])) }
@@ -153,11 +167,11 @@ func Pare(input []byte, opts Options) Result {
 					hi = mid - 1
 				}
 			}
-			return lay.render(combine(base, blocks0[:lo]), n)
+			return render(combine(base, blocks0[:lo]))
 		}
 
 		if h <= floorH && t <= floorT {
-			return lay.render(base, n) // possibly over budget: see floorLines
+			return render(base) // possibly over budget: see FloorLines
 		}
 		// The guard above rules out both sides being at the floor, so the side
 		// further from its floor is above it.
@@ -178,7 +192,7 @@ type layout struct {
 	pre        []int // pre[i] = total bytes of lines[:i]
 	trailingNL bool
 	teePath    string
-	markerBase int // len(marker(k, teePath)) minus k's digits and the plural s
+	markerBase int // len(marker(k, "line", teePath)) minus k's digits and the plural s
 }
 
 func newLayout(lines []string, trailingNL bool, teePath string) layout {
@@ -191,11 +205,11 @@ func newLayout(lines []string, trailingNL bool, teePath string) layout {
 		pre:        pre,
 		trailingNL: trailingNL,
 		teePath:    teePath,
-		markerBase: len(marker(1, teePath)) - 1,
+		markerBase: len(marker(1, "line", teePath)) - 1,
 	}
 }
 
-// markerLen is len(marker(k, l.teePath)). It does not format the marker because
+// markerLen is len(marker(k, "line", l.teePath)). It does not format the marker because
 // the bisection in Pare calls it once per gap and candidate.
 func (l layout) markerLen(k int) int {
 	size := l.markerBase + digits(k)
@@ -231,9 +245,9 @@ func (l layout) size(plan []span) int {
 	return total
 }
 
-// render writes the plan with one omission marker per gap. Truncated is not
-// simply true, because the floor plan of an input with a few very long lines
-// omits nothing: its output is over budget and byte-identical to the input.
+// render writes the plan with one omission marker per gap. It leaves Truncated to
+// Pare, which has the input to compare with: a plan that omits no line can still hold
+// a cut line.
 func (l layout) render(plan []span, n int) Result {
 	var b strings.Builder
 	b.Grow(l.size(plan))
@@ -251,7 +265,7 @@ func (l layout) render(plan []span, n int) Result {
 		if sp.start > prev {
 			k := sp.start - prev
 			omitted += k
-			write(marker(k, l.teePath))
+			write(marker(k, "line", l.teePath))
 		}
 		for i := sp.start; i < sp.end; i++ {
 			write(l.lines[i])
@@ -261,23 +275,28 @@ func (l layout) render(plan []span, n int) Result {
 	if prev < n {
 		k := n - prev
 		omitted += k
-		write(marker(k, l.teePath))
+		write(marker(k, "line", l.teePath))
 	}
 	if l.trailingNL {
 		b.WriteByte('\n')
 	}
-	return Result{Output: []byte(b.String()), Truncated: omitted > 0, InputLines: n, KeptLines: n - omitted, OmittedLines: omitted}
+	return Result{Output: []byte(b.String()), InputLines: n, KeptLines: n - omitted, OmittedLines: omitted}
 }
 
-func marker(k int, teePath string) string {
-	unit := "lines"
-	if k == 1 {
-		unit = "line"
+// marker is the text that stands for k omitted units. The unit is "line" on a line
+// of its own, and "byte" inside a line that is cut.
+func marker(k int, unit, teePath string) string {
+	if k != 1 {
+		unit += "s"
 	}
-	if teePath != "" {
-		return fmt.Sprintf("[... %d %s omitted (full: %s) ...]", k, unit, teePath)
+	return fmt.Sprintf("[... %d %s omitted%s ...]", k, unit, teeClause(teePath))
+}
+
+func teeClause(teePath string) string {
+	if teePath == "" {
+		return ""
 	}
-	return fmt.Sprintf("[... %d %s omitted ...]", k, unit)
+	return " (full: " + teePath + ")"
 }
 
 func digits(k int) int {
