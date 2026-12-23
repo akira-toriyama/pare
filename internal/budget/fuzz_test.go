@@ -56,6 +56,7 @@ func FuzzPare(f *testing.F) {
 	for _, s := range []string{
 		"", "a", "a\n", "a\nb\nc\n", "hello\nERROR: boom\nworld\n",
 		strings.Repeat("line\n", 100), "no-trailing-newline",
+		strings.Repeat("line\n", 50) + "\x1b[31merror\x1b[0m: boom\n" + strings.Repeat("line\n", 50),
 	} {
 		f.Add([]byte(s), 100, 3, 3, 1)
 	}
@@ -69,6 +70,7 @@ func FuzzPareBlockExtent(f *testing.F) {
 		"", "a\n", "--- FAIL: TestX (0.0s)\n    x_test.go:1: got 1 want 2\n",
 		"pass\npass\n--- FAIL: TestY\n\tdetail line\nFAIL\tpkg\t0.1s\n",
 		strings.Repeat("--- PASS: TestZ (0.0s)\n", 50) + "panic: boom\n\tgoroutine 1\n",
+		strings.Repeat("ok\n", 50) + "\x1b[31m--- FAIL: TestX\x1b[0m\n\x1b[2m\tbody\x1b[0m\n" + strings.Repeat("ok\n", 50),
 	} {
 		f.Add([]byte(s), 100, 3, 3, 2)
 	}

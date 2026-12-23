@@ -140,6 +140,28 @@ func TestPare_BlockExtentKeepsIndentedBodyAboveAnchor(t *testing.T) {
 	}
 }
 
+func TestPare_TestProfileKeepsColoredFailures(t *testing.T) {
+	const (
+		header = "\x1b[31m--- FAIL: TestBeta (0.00s)\x1b[0m"
+		body   = "\x1b[31m    beta_test.go:42: got 3, want 4\x1b[0m" // color before the indent
+		deeper = "        \x1b[2mvalues differ at index 0\x1b[0m"
+		after  = "\x1b[32m--- PASS: TestGamma (0.00s)\x1b[0m"
+		pkg    = "\x1b[31mFAIL\x1b[0m\texample/pkg\t0.123s"
+	)
+	in := buried(strings.Join([]string{header, body, deeper, after, "ok", pkg}, "\n"))
+	opts := Options{BudgetBytes: 1000, Head: 3, Tail: 3, Matchers: testMatchers(t), Extent: ExtentBlock}
+	res := Pare(in, opts)
+	for _, want := range []string{header, body, deeper, pkg} {
+		if !hasLine(res.Output, want) {
+			t.Errorf("line not kept byte for byte: %q\n%s", want, res.Output)
+		}
+	}
+	if hasLine(res.Output, after) {
+		t.Errorf("the block must end at the unindented line %q\n%s", after, res.Output)
+	}
+	assertInvariants(t, in, opts, res)
+}
+
 func TestBlockExtent_MixedTabAndSpaceIndent(t *testing.T) {
 	// A tab counts as one unit, like a space (see indentWidth).
 	lines := []string{
