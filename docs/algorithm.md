@@ -38,7 +38,9 @@ deterministic, no I/O — so it is unit-tested directly.
 5. **When over budget, shrink in this order:**
    1. **Context** — reduce the context radius from `Context` down to `0`.
    2. **Drop error blocks from the back** — discard the newest (highest-line)
-      blocks first, keeping the oldest.
+      blocks first, keeping the oldest. One block is not discarded at this step
+      when it fits beside the floor of the next step:
+      [the error block that head and tail make room for](#the-error-block-that-head-and-tail-make-room-for).
    3. **Shrink head/tail toward the floor** — as a last resort, reduce head and
       tail down to a floor of 3 lines each, or to what the caller asked for if
       that is fewer. At the floor the output can exceed a budget under 2048 bytes
@@ -84,8 +86,34 @@ adds to a marker. `internal/budget/fuzz_test.go` checks this and the rules above
 When the budget cannot hold everything, the very first and last lines are the most
 useful fallback. With the default budget (8 KiB) and head/tail (15 each), short lines
 leave room for the error blocks in between. Longer ones do not: 30 lines of 270 bytes
-fill 8 KiB. An error block that does not fit in what head and tail leave is dropped,
-although head and tail could shrink further.
+fill 8 KiB.
+
+## The error block that head and tail make room for
+
+Head and tail give up lines, down to the floor, to keep one error block. The block is
+chosen when head and tail first fit the budget without any block: it is the first
+block that they do not show whole at that size. A blind `| tail` loses such an error,
+and a head and tail that fill the budget alone would lose it the same way.
+
+- **A block that head or tail shows at that size is not that block.** If it were, a
+  `fail-fast: true` in the first lines of a CI log would be the block that is kept,
+  and the failure further down would be dropped.
+- **The block can lie in the requested head or tail.** When 10 of the 15 requested
+  lines fit, an error line 12 lines from the end is that block.
+- **The blocks before it are kept with it.** They lie in the head, and pare keeps the
+  oldest blocks first.
+- **It is kept at context 0, and only if it fits beside the floor** together with the
+  blocks before it. If it does not, head and tail give up no line for it, and step 5.2
+  discards it like any other block. A block is never split, so a run of adjacent
+  matching lines that is too long for the room beside the floor is dropped whole.
+- **No later block is kept this way.** Keeping as many blocks as fit beside the floor
+  was rejected: every log with many errors would lose head and tail down to the
+  floor, for errors that often follow from the first.
+
+`TestPare_HeadAndTailShrinkToKeepTheFirstErrorTheyDoNotShow`,
+`TestPare_HeadAndTailStayWhenTheErrorBlockCannotFit` and
+`TestPare_KeepsTheFirstBlockHeadAndTailDoNotShowIfItFitsBesideTheFloor` in
+`internal/budget/budget_test.go` pin these rules.
 
 ## Profiles
 

@@ -90,6 +90,12 @@ type span struct{ start, end int }
 // head/tail down to the floor. Long lines come first because no choice of lines can
 // fit one that is longer than the budget.
 //
+// The blocks heldBack counts are the exception to that order. If they fit beside
+// the floor, head/tail give up lines to keep them. The last of them is the first
+// error block that head/tail do not show when they fit the budget alone: the error
+// a blind `| tail` loses, and a head and tail that fill the budget would lose it
+// the same way. docs/algorithm.md has the alternative that was rejected.
+//
 // Candidate plans are measured with layout.size and only the chosen one is
 // rendered: rendering every one took 38 seconds on a log of 40,000 lines.
 func Pare(input []byte, opts Options) Result {
@@ -137,7 +143,12 @@ func Pare(input []byte, opts Options) Result {
 	if len(cores) == 0 {
 		maxCtx = 0 // every context gives the same plan
 	}
+	blocks0 := expandBlocks(cores, 0, n)
 
+	// held is the number of leading blocks that Phase B does not discard. It is
+	// unknown until head/tail fit alone, because heldBack reads which blocks they
+	// show then.
+	held := -1
 	h, t := h0, t0
 	for {
 		base := baseSpans(h, t, n)
@@ -151,14 +162,23 @@ func Pare(input []byte, opts Options) Result {
 			}
 		}
 
-		// Phase B: context 0, discard error blocks from the back (newest first);
-		// k == 0 is head/tail alone. Dropping the last block never grows the
-		// output unless the plan with it was the whole input (which does not fit),
-		// so fits is monotone in k and the largest fitting k is found by bisection.
-		blocks0 := expandBlocks(cores, 0, n)
+		// Phase B: context 0, discard error blocks from the back (newest first),
+		// down to the held ones. With none held, k == 0 is head/tail alone.
+		// Dropping the last block never grows the output unless the plan with it
+		// was the whole input (which does not fit), so fits is monotone in k and
+		// the largest fitting k is found by bisection.
 		fitsK := func(k int) bool { return fits(combine(base, blocks0[:k])) }
-		if fitsK(0) {
-			lo, hi := 0, len(blocks0)
+		if held < 0 && fitsK(0) {
+			// Blocks are held back only if they fit beside the floor. Then the
+			// loop returns a plan with them at the floor or before it, so no line
+			// of head/tail is given up for a block that is dropped after all.
+			held = heldBack(blocks0, base)
+			if !fits(combine(baseSpans(floorH, floorT, n), blocks0[:held])) {
+				held = 0
+			}
+		}
+		if held >= 0 && fitsK(held) {
+			lo, hi := held, len(blocks0)
 			for lo < hi {
 				mid := (lo + hi + 1) / 2
 				if fitsK(mid) {
@@ -170,17 +190,36 @@ func Pare(input []byte, opts Options) Result {
 			return render(combine(base, blocks0[:lo]))
 		}
 
+		// With blocks held back, Phase B has returned by the floor. So head/tail
+		// alone do not fit here.
 		if h <= floorH && t <= floorT {
 			return render(base) // possibly over budget: see FloorLines
 		}
-		// The guard above rules out both sides being at the floor, so the side
-		// further from its floor is above it.
-		if h-floorH >= t-floorT {
-			h--
-		} else {
-			t--
-		}
+		h, t = shrinkOne(h, t, floorH, floorT)
 	}
+}
+
+// shrinkOne takes one line from the side of head/tail that is further above its
+// floor. The caller has ruled out both sides being at the floor, so that side is
+// above it.
+func shrinkOne(h, t, floorH, floorT int) (int, int) {
+	if h-floorH >= t-floorT {
+		return h - 1, t
+	}
+	return h, t - 1
+}
+
+// heldBack is the number of blocks, counted from the first, that Pare keeps while it
+// gives up lines of head/tail: the first block that base does not show whole, and
+// the blocks before it. base is head/tail at the first size that fits the budget
+// alone. The blocks before lie in its head. They are counted because Pare keeps a
+// prefix of the blocks, and none of them ends the count because the reader of that
+// head has seen it: a match in the first lines of a log would otherwise be kept in
+// place of the error further down. heldBack is 0 when base shows every block.
+func heldBack(blocks, base []span) int {
+	return 1 + slices.IndexFunc(blocks, func(b span) bool {
+		return !slices.ContainsFunc(base, func(s span) bool { return s.start <= b.start && b.end <= s.end })
+	})
 }
 
 // layout is the split input plus what measuring a plan needs: the byte prefix
