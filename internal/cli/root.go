@@ -80,7 +80,10 @@ func newRootCmd() *cobra.Command {
 				"It keeps its start, its end and the text around its first error match, and each\n"+
 				"gap in it is shown as `[... N bytes omitted ...]`. If the output is still over\n"+
 				"the budget, the context goes first, then the latest error lines, then lines of\n"+
-				"the head and the tail.\n\n", budget.LineShare, budget.MinLineBytes) +
+				"the head and the tail. The first error line that the head and the tail do not\n"+
+				"show goes last: it is dropped only if it does not fit beside the error lines\n"+
+				"before it and a head and a tail of %d lines each.\n\n",
+				budget.LineShare, budget.MinLineBytes, budget.FloorLines) +
 			fmt.Sprintf("The output never exceeds a budget of %d bytes or more. It can exceed a smaller\n"+
 				"one, because the first and last %d lines are always kept (fewer if --head or\n"+
 				"--tail is lower). A long --tee path raises that number and the length at which\n"+
