@@ -145,6 +145,18 @@ func Pare(input []byte, opts Options) Result {
 	}
 	blocks0 := expandBlocks(cores, 0, n)
 
+	// coreBytes[i] is the bytes of the lines of lines[:i] that are in a core. With
+	// it, Phase A can tell without a scan that no context fits.
+	coreBytes := make([]int, n+1)
+	for _, b := range blocks0 {
+		for i := b.start; i < b.end; i++ {
+			coreBytes[i+1] = lay.pre[i+1] - lay.pre[i]
+		}
+	}
+	for i := range n {
+		coreBytes[i+1] += coreBytes[i]
+	}
+
 	// held is the number of leading blocks that Phase B does not discard. It is
 	// unknown until head/tail fit alone, because heldBack reads which blocks they
 	// show then.
@@ -156,9 +168,17 @@ func Pare(input []byte, opts Options) Result {
 		// Phase A: keep every error block, shrinking context from max to 0. Not
 		// monotone in c (narrowing a block that touched head/tail opens a gap
 		// whose marker can outweigh the lines it replaces), so this is a scan.
-		for c := maxCtx; c >= 0; c-- {
-			if plan := combine(base, expandBlocks(cores, c, n)); fits(plan) {
-				return render(plan)
+		// Every plan of the scan holds the lines of head/tail and of the cores,
+		// so the scan is skipped when those lines alone are over the budget. The
+		// scan reads every core once per context, and this loop can run once per
+		// line of head/tail: without the check, --head 5000 --tail 5000 took over
+		// 11 seconds on a log of 40,000 lines, half of them error lines.
+		tailStart := max(h, n-t)
+		if lay.pre[h]+lay.pre[n]-lay.pre[tailStart]+coreBytes[tailStart]-coreBytes[h] <= opts.BudgetBytes {
+			for c := maxCtx; c >= 0; c-- {
+				if plan := combine(base, expandBlocks(cores, c, n)); fits(plan) {
+					return render(plan)
+				}
 			}
 		}
 
