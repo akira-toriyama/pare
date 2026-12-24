@@ -109,6 +109,12 @@ and a head and tail that fill the budget alone would lose it the same way.
 - **No later block is kept this way.** Keeping as many blocks as fit beside the floor
   was rejected: every log with many errors would lose head and tail down to the
   floor, for errors that often follow from the first.
+- **The tail can give up an error line that it showed at that size.** That line is a
+  later block than the one head and tail make room for, and step 5.2 keeps it only if
+  it fits together with every block before it. Measured on 2026-12-25 with the default
+  flags, on 61 lines of 406 bytes of which lines 31 and 52 are error lines: head and
+  tail first fit at 10 lines each, so the tail shows line 52. The output holds 9 lines
+  of the head, line 31 and 9 lines of the tail, and not line 52.
 
 `TestPare_HeadAndTailShrinkToKeepTheFirstErrorTheyDoNotShow`,
 `TestPare_HeadAndTailStayWhenTheErrorBlockCannotFit` and
