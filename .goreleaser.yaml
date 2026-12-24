@@ -48,7 +48,7 @@ homebrew_casks:
     description: "Context-budget-aware output truncation for AI coding agents — head + error lines + tail within a byte budget"
     commit_author:
       name: akira-toriyama
-      email: imatomiyuichi@gmail.com
+      email: 92862731+akira-toriyama@users.noreply.github.com
     commit_msg_template: ":package:(tap)= bump {{ .ProjectName }} to {{ .Tag }}"
     # The binary is unsigned; strip the quarantine xattr on macOS so Gatekeeper
     # allows launch (same pattern as the family's other casks).
