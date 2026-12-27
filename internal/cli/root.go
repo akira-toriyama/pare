@@ -92,8 +92,9 @@ func newRootCmd() *cobra.Command {
 			"Use pare on a log: the output of a build, a test run or a CI job. Do not use\n" +
 			"it on text that is read in full, such as a diff, a file or a `--help` page.\n" +
 			"pare cuts lines from such text, and the reader has to fetch them again.\n\n" +
-			"pare is a filter: it never sees the producer's exit status, so pipe stderr in\n" +
-			"with `2>&1` and use `set -o pipefail` if the upstream exit code matters.\n\n" +
+			"pare is a filter: it takes no arguments, starts no command and opens no input\n" +
+			"file. It never sees the producer's exit status, so pipe stderr in with `2>&1`\n" +
+			"and use `set -o pipefail` if the upstream exit code matters.\n\n" +
 			"Without --match and --profile, an error line is a line that matches:\n" +
 			"  " + budget.DefaultPattern + "\n\n" +
 			fmt.Sprintf("--tee opens its file before pare reads stdin, and empties a file that is\n"+
@@ -102,10 +103,10 @@ func newRootCmd() *cobra.Command {
 				"input read so far. If a write fails, pare still prints the trimmed text,\n"+
 				"names no file in the markers, and exits %[1]d.\n\n", codeInternal) +
 			fmt.Sprintf("Exit codes: %d pare ran, whatever the producer's result was · %d usage (an\n"+
-				"unknown flag, a negative number, an invalid --match regex, an unknown\n"+
-				"--profile) · %d I/O (stdin could not be read, stdout could not be written,\n"+
-				"or the --tee file could not be opened or written). An error is one line on\n"+
-				"stderr; stdout carries only the trimmed text.", codeOK, codeUsage, codeInternal),
+				"argument, an unknown flag, a negative number, an invalid --match regex, an\n"+
+				"unknown --profile) · %d I/O (stdin could not be read, stdout could not be\n"+
+				"written, or the --tee file could not be opened or written). An error is one\n"+
+				"line on stderr; stdout carries only the trimmed text.", codeOK, codeUsage, codeInternal),
 		Example: "  # keep a build's errors visible instead of a blind tail\n" +
 			"  npm run build 2>&1 | pare\n\n" +
 			"  # test runs: keep the whole failing assertion block, collapse passes\n" +
@@ -114,13 +115,23 @@ func newRootCmd() *cobra.Command {
 			"  make 2>&1 | pare --budget-bytes 4096 --tee /tmp/build.log --match WARN\n\n" +
 			"  # keep upstream failure visible to the shell\n" +
 			"  set -o pipefail; go test ./... 2>&1 | pare",
-		Args:          cobra.NoArgs,
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return usageErr("unexpected argument %q: pare takes no arguments and reads stdin; use `some-command 2>&1 | pare` or `pare < file`", args[0])
+			}
+			return nil
+		},
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runFilter(cmd, cfg)
 		},
 	}
+
+	// In `pare go test --help` the flag belongs to the wrapped command. Read as
+	// pare's own, it would fail as unknown or print pare's help with exit 0, and
+	// Args would never see the arguments.
+	root.Flags().SetInterspersed(false)
 
 	d := budget.Defaults()
 	root.Flags().IntVar(&cfg.budgetBytes, "budget-bytes", d.BudgetBytes, "byte ceiling for the output (0 disables the budget)")
