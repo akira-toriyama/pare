@@ -153,10 +153,11 @@ and a head and tail that fill the budget alone would lose it the same way.
   subtests 1 to 204, and not that of subtest 250.
 - **Matched lines that are near each other are kept with the lines between them.** Two
   matched lines of the rest are near when the lines between them have no more bytes
-  than one line can have, which is 1/8 of the budget ([Long lines](#long-lines)). So
-  a marker between two matched lines of a block stands for more than 1/8 of the
-  budget, and a block in which many lines match is not cut into single lines. Two
-  narrower rules were rejected for what they do to such a block: keeping every matched
+  than one line can have ([Long lines](#long-lines)): 1/8 of the budget, which is
+  1,024 bytes with the default flags. So two matched lines of the rest have a marker
+  between them in the output only when more than that is between them in the log, and
+  a block in which many lines match is not cut into single lines. Two narrower rules
+  were rejected for what they do to such a block: keeping every matched
   line alone, and keeping the lines between two matched lines only when they are no
   more than twice `Context` lines. Commit 820f6ce of pull request 93 has the second
   rule, and with `--context 0` it follows the first. Measured on 2026-12-27 with
@@ -261,7 +262,7 @@ still wins as the matcher; the profile's block behavior applies either way.
 ## Comparing two versions
 
 `internal/budgetdiff` counts how the outputs of two commits differ, over 5,000 random
-logs of each of seven kinds:
+logs of each of nine kinds:
 
 ```sh
 go run ./internal/budgetdiff 937f660 21d4876
@@ -270,31 +271,62 @@ go run ./internal/budgetdiff 937f660 21d4876
 It builds the `internal/budget` of each commit and cuts the same logs with both. The
 flags are the defaults, with `--profile test` in the rows that name it. The logs are the
 same bytes on every run, so the same two commits give the same numbers. It takes about a
-minute on 12 cores, and prints this table (measured on 2026-12-27):
+minute and a half on 12 cores, and prints this table (measured on 2026-12-27):
 
 937f660 → 21d4876, 5000 logs of each kind
 
-| Log | Cut | Differ | No error line | More error lines | Fewer error lines | Only lines lost |
-|---|---|---|---|---|---|---|
-| lines of 20 to 133 bytes | 4492 | 0 | 0 → 0 | 0 | 0 | 0 |
-| lines of 20 to 133 bytes, long runs of error lines | 4463 | 1866 | 956 → 0 | 1864 | 0 | 1 |
-| lines of 300 to 500 bytes | 4946 | 540 | 0 → 0 | 522 | 1 | 2 |
-| lines of 20 to 200 bytes, one in six of up to 6,000 | 4914 | 172 | 0 → 0 | 148 | 11 | 3 |
-| lines of 3,000 to 6,000 bytes | 5000 | 3014 | 769 → 0 | 1908 | 0 | 0 |
-| `--profile test`, body above `--- FAIL` | 4960 | 2114 | 1929 → 1929 | 6 | 0 | 1 |
-| `--profile test`, body below `--- FAIL` | 4960 | 2128 | 1933 → 0 | 1947 | 0 | 2 |
+| Log | Cut | Differ | No error line | Not every error line | More error lines | Fewer error lines | Only lines lost |
+|---|---|---|---|---|---|---|---|
+| lines of 20 to 133 bytes | 4492 | 0 | 0 → 0 | 0 → 0 | 0 | 0 | 0 |
+| lines of 20 to 133 bytes, long runs of error lines | 4463 | 1866 | 956 → 0 | 2273 → 2268 | 1864 | 0 | 1 |
+| lines of 300 to 500 bytes | 4946 | 540 | 0 → 0 | 3382 → 3303 | 522 | 1 | 2 |
+| lines of 20 to 200 bytes, one in six of up to 6,000 | 4914 | 172 | 0 → 0 | 1748 → 1713 | 148 | 11 | 3 |
+| lines of 3,000 to 6,000 bytes | 5000 | 3014 | 769 → 0 | 3974 → 3974 | 1908 | 0 | 0 |
+| `--profile test`, body above `--- FAIL` | 4960 | 2114 | 1929 → 1929 | 3656 → 3654 | 6 | 0 | 1 |
+| `--profile test`, body below `--- FAIL` | 4960 | 2128 | 1933 → 0 | 3736 → 3040 | 1947 | 0 | 2 |
+| `--profile test`, body above `--- FAIL`, one line in five of it matches | 4952 | 2006 | 1823 → 1823 | 3624 → 3624 | 6 | 0 | 1 |
+| `--profile test`, a test with 20 to 600 subtests | 4983 | 3532 | 3526 → 0 | 3532 → 2510 | 3532 | 0 | 0 |
 
 - **Cut** counts the logs that at least one of the two commits cuts. The columns after it
   count only those logs.
 - **Differ** counts the logs whose two outputs are not the same bytes.
 - **No error line** counts the outputs without an error line, for the old commit → for
   the new one. Every log has at least one error line. In the rows with `--profile test`,
-  only the `--- FAIL` lines count as error lines.
+  only the `--- FAIL` lines count as error lines, those of subtests included.
+- **Not every error line** counts the outputs that lack at least one error line of their
+  log, for the old commit → for the new one. Most logs have more error lines than fit
+  the budget, so this column is for comparing two commits: it shows a lost error line
+  where **No error line** is 0 because another one is kept.
 - **More error lines** and **Fewer error lines** compare the new output with the old one.
 - **Only lines lost** counts the logs whose new output lacks lines of the old one and
   holds no line that the old one lacks.
 
-In the last four columns, a line cut in the middle counts as a line that the output holds.
+In the last five columns, a line cut in the middle counts as a line that the output holds.
+
+The last two kinds are for the lines that `--profile test` matches apart from the
+`--- FAIL` line of a test. In the eighth, a line that a failed test logged holds
+`main.go:3:5:` with the probability 1/5, and the matcher hits it. In the ninth, one
+test has subtests of which 1 to 3 fail, and `go test -v` prints their `--- FAIL` lines
+below that of the test. Measured on 2026-12-27 for be2dca2 → commit 8a64c2c of pull
+request 93, which is the rule that the matched lines of the rest of a split block
+come first
+([The error block that head and tail make room for](#the-error-block-that-head-and-tail-make-room-for)):
+
+| Log | Cut | Differ | No error line | Not every error line | More error lines | Fewer error lines | Only lines lost |
+|---|---|---|---|---|---|---|---|
+| `--profile test`, body above `--- FAIL`, one line in five of it matches | 4952 | 0 | 0 → 0 | 2527 → 2527 | 0 | 0 | 0 |
+| `--profile test`, a test with 20 to 600 subtests | 4983 | 2510 | 0 → 0 | 2510 → 0 | 2510 | 0 | 0 |
+
+The other seven rows have Differ 0 too. In the ninth kind, 2,510 outputs of be2dca2
+lack a `--- FAIL` line, and no output of 8a64c2c does. The eighth kind has its logged
+lines above the `--- FAIL` line, where that rule changes nothing: the row is for the
+rule on the lines above a header, and it has Differ 1,962 and No error line 1,707 → 0
+for the two commits of pull request 89, cfe3c8e → e71f203. Commit 820f6ce of pull
+request 93 keeps two matched lines together by `Context` and not by their bytes. Its
+table against be2dca2 is the same. 820f6ce → 8a64c2c has Differ 258 in the ninth kind,
+with no output that has more or fewer error lines, and Differ 0 in the other eight:
+in these logs the two rules differ only in the lines between the `--- FAIL` lines of
+two failed subtests.
 
 Both commits must have `budget.LookupProfile`, which 329a1d7 added. A change to the logs
 in `internal/budgetdiff/logs.go` makes the table above stale, and

@@ -275,9 +275,10 @@ func Pare(input []byte, opts Options) Result {
 				// far below the header of its block: `go test -v` prints the
 				// verdict of a failed subtest below the verdicts of the subtests
 				// that ran before it. Two matched lines are added with the lines
-				// between them when those are no longer than one line may be, so
-				// a marker between two of them stands for more than that share of
-				// the budget. The lines of these runs are added from the first.
+				// between them when those are no longer than one line may be:
+				// without that, a block in which many lines match comes out as
+				// single lines with a marker after each. The lines of these runs
+				// are added from the first.
 				// All of them are measured apart: the last one can touch the tail,
 				// and a plan without a marker there can be the smaller one. Short
 				// of that, the line after the added ones is always omitted, and
