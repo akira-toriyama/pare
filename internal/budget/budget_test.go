@@ -1012,23 +1012,26 @@ func TestPare_DroppingLastBlockNeverGrowsOutput(t *testing.T) {
 }
 
 func TestPare_ALineLessOfASplitBlockNeverGrowsOutput(t *testing.T) {
-	// What Pare relies on when it adds the rest of a split block: two bisections and,
-	// between them, a count. The blocks are random spans, apart from each other as
-	// merged error blocks are. Each one in turn is split, with the blocks before it
-	// kept: lead is its lines up to the first one that the head does not show, and
-	// random spans of its lines after that stand for the runs of matched lines. As
-	// in Pare, nothing is added from limit on, where the block ends or the tail
-	// starts.
+	// What Pare relies on when it adds the rest of a split block: three bisections
+	// and, before the last, a count. The blocks are random spans, apart from each
+	// other as merged error blocks are. Each one in turn is split, with the blocks
+	// before it kept: lead is its lines up to the first one that the head does not
+	// show, and random spans of its lines after that stand for the runs of matched
+	// lines. As in Pare, nothing is added from limit on, where the block ends or the
+	// tail starts.
 	//
-	// The first bisection: runs that end one line earlier give an output no larger.
-	// It never adds the last line before limit, so the line after the added ones is
-	// omitted. The second one, with the runs kept: of the lines up to a run or up to
-	// limit, one line less from the first on gives an output no larger. It never adds
-	// the last of those lines. The count: closing is the bytes by which the output
-	// grows when all the lines up to a run are added.
+	// The first bisection, with no run kept: of the lines after lead, one line less
+	// from the first on gives an output no larger. It never adds the last line before
+	// limit, so the line after the added ones is omitted. A random number of these
+	// lines is then kept, up to first. The second bisection: runs that end one line
+	// earlier give an output no larger. It never adds the last line before limit
+	// either. The third one, with the runs kept: of the lines up to a run or up to
+	// limit, one line less from first on gives an output no larger. It never adds the
+	// last of those lines. The count: closing is the bytes by which the output grows
+	// when all the lines up to a run are added.
 	r := rand.New(rand.NewSource(4))
 	compared, closed := 0, 0
-	for iter := 0; iter < 2000; iter++ {
+	for iter := 0; iter < 3000; iter++ {
 		lines, trailingNL := splitLines(randomInput(r, 2+r.Intn(80)))
 		n := len(lines)
 		tee := ""
@@ -1061,17 +1064,25 @@ func TestPare_ALineLessOfASplitBlockNeverGrowsOutput(t *testing.T) {
 				t.Fatalf("%s at %d instead of %d grew the output %d -> %d\nbase=%v blocks=%v block=%v runs=%v lines=%q",
 					what, at-1, at, longer, shorter, base, blocks, blk, runs, lines)
 			}
-			held := combine(base, blocks[:k], []span{lead})
+			plan := combine(base, blocks[:k], []span{lead})
+			upTo := func(end int) int { return lay.size(combine(plan, []span{{lead.start, end}})) }
 			for end := lead.end + 1; end < limit; end++ {
+				compared++
+				if shorter, longer := upTo(end-1), upTo(end); shorter > longer {
+					fail("ending the first lines", end, shorter, longer)
+				}
+			}
+			first := lead.end + r.Intn(limit-lead.end)
+			held := combine(plan, []span{{lead.start, first}})
+			for end := first + 1; end < limit; end++ {
 				compared++
 				shorter, longer := lay.size(combine(held, below(runs, end-1))), lay.size(combine(held, below(runs, end)))
 				if shorter > longer {
 					fail("ending the runs", end, shorter, longer)
 				}
 			}
-			plan := combine(held, runs)
-			upTo := func(end int) int { return lay.size(combine(plan, []span{{lead.start, end}})) }
-			from := lead.end
+			plan = combine(held, runs)
+			from := first
 			for _, run := range append(runs, span{limit, limit}) {
 				for end := from + 1; end < run.start; end++ {
 					compared++

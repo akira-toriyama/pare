@@ -100,11 +100,11 @@ type span struct{ start, end int }
 // header are taken off it: `go test -v` prints the body of a failed test above the
 // `--- FAIL` line. If what is left is still too long, it is split:
 // head/tail give up lines for its lines up to the first one they do not show. The
-// other lines of the block are kept only where room is left: of the lines after the
-// kept ones the matched lines first, and apart from that the nearest to the kept
-// ones first. While head/tail give up lines, the head gives first when the tail
-// would lose an error line. docs/algorithm.md has the alternatives that were
-// rejected.
+// other lines of the block are kept only where room is left, the nearest to the kept
+// ones first. Among the lines after the kept ones, the matched lines come before the
+// others once the nearest have half of that room. While head/tail give up lines, the
+// head gives first when the tail would lose an error line. docs/algorithm.md has the
+// alternatives that were rejected.
 //
 // Candidate plans are measured with layout.size and only the chosen one is
 // rendered: rendering every one took 38 seconds on a log of 40,000 lines.
@@ -271,14 +271,28 @@ func Pare(input []byte, opts Options) Result {
 				// before the tail. limit is where it ends or the tail starts.
 				lead, rest := blocks0[held-1], blocks0[held]
 				limit := min(rest.end, n-t)
-				// Its matched lines come first. With ExtentBlock a line can match
-				// far below the header of its block: `go test -v` prints the
-				// verdict of a failed subtest below the verdicts of the subtests
-				// that ran before it. Two matched lines are added with the lines
-				// between them when those are no longer than one line may be:
-				// without that, a block in which many lines match comes out as
-				// single lines with a marker after each. The lines of these runs
-				// are added from the first.
+				upTo := func(end int) []span { return combine(plan, []span{{lead.start, end}}) }
+				// Its lines from the first on get half of the room that the budget
+				// has left, before any matched line further down. They say what
+				// the first failure was: `go test` prints what a failed test
+				// logged below its `--- FAIL` line, and the `--- FAIL` lines of
+				// the tests that failed after it are matched lines of the same
+				// block. Without this half, a block with more of those than fit
+				// comes out as matched lines with a marker after each, and with
+				// no line that a test logged. The last line before limit is never
+				// added, so the line after the added ones is omitted, and one
+				// line less never grows the output.
+				half := (lay.size(plan) + opts.BudgetBytes) / 2
+				first := largest(lead.end, limit-1, func(end int) bool { return lay.size(upTo(end)) <= half })
+				plan = upTo(first)
+				// Then its matched lines. With ExtentBlock a line can match far
+				// below the header of its block: `go test -v` prints the verdict
+				// of a failed subtest below the verdicts of the subtests that ran
+				// before it. Two matched lines are added with the lines between
+				// them when those are no longer than one line may be: without
+				// that, a block in which many lines match near each other comes
+				// out as single lines with a marker after each. The lines of
+				// these runs are added from the first.
 				// All of them are measured apart: the last one can touch the tail,
 				// and a plan without a marker there can be the smaller one. Short
 				// of that, the line after the added ones is always omitted, and
@@ -287,19 +301,20 @@ func Pare(input []byte, opts Options) Result {
 				matched := func(end int) []span { return combine(plan, below(runs, end)) }
 				end := limit
 				if !fits(matched(end)) {
-					end = largest(lead.end, limit-1, func(end int) bool { return fits(matched(end)) })
+					end = largest(first, limit-1, func(end int) bool { return fits(matched(end)) })
 				}
 				runs = below(runs, end)
 				plan = combine(plan, runs)
-				// Then the other lines, from the first. The lines up to a kept
-				// run take the place of their marker, which can be the longer of
-				// the two. So they are added whole while that fits, and the size
-				// is counted, not bisected. The lines up to the first run that is
-				// not reached this way, or up to limit, are added from the first
-				// and never the last one: with that one they are whole, which was
-				// counted not to fit, or the block is whole. So the line after
-				// the added ones is omitted here too.
-				from, stop, size := lead.end, limit, lay.size(plan)
+				// Then the other lines again, from the first that is not kept.
+				// The lines up to a kept run take the place of their marker,
+				// which can be the longer of the two. So they are added whole
+				// while that fits, and the size is counted, not bisected. The
+				// lines up to the first run that is not reached this way, or up
+				// to limit, are added from the first and never the last one: with
+				// that one they are whole, which was counted not to fit, or the
+				// block is whole. So the line after the added ones is omitted
+				// here too.
+				from, stop, size := first, limit, lay.size(plan)
 				for _, r := range runs {
 					if r.start > from {
 						if size += lay.closing(span{from, r.start}); size > opts.BudgetBytes {
@@ -309,7 +324,6 @@ func Pare(input []byte, opts Options) Result {
 					}
 					from = max(from, r.end)
 				}
-				upTo := func(end int) []span { return combine(plan, []span{{lead.start, end}}) }
 				plan = upTo(largest(from, stop-1, func(end int) bool { return fits(upTo(end)) }))
 			case above.start < above.end:
 				// The plan holds every line of the block that above was taken off:

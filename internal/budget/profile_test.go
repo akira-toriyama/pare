@@ -635,6 +635,77 @@ func TestPare_KeepsNearMatchedLinesOfASplitBlockWithTheLinesBetweenThem(t *testi
 	}
 }
 
+// failedRun is the output of `go test ./...` in which 20 packages pass, one has the
+// given number of tests, all of which fail, and 20 more packages pass. Each failed
+// test logs body lines of 51 or 53 bytes, which go test prints below its `--- FAIL`
+// line. Without -v it prints nothing for a test that passes, so the blocks of the
+// failed tests touch and are one block.
+func failedRun(tests, body int) []byte {
+	var b strings.Builder
+	passes := func(name string) {
+		for i := 1; i <= 20; i++ {
+			fmt.Fprintf(&b, "ok  \texample.com/%s%d\t0.1s\n", name, i)
+		}
+	}
+	passes("p")
+	for i := 1; i <= tests; i++ {
+		fmt.Fprintf(&b, "--- FAIL: Test%03d (0.00s)\n", i)
+		for j := 1; j <= body; j++ {
+			fmt.Fprintf(&b, "    x_test.go:%d: got something unexpected in line %d\n", j, j)
+		}
+	}
+	b.WriteString("FAIL\nFAIL\texample.com/x\t0.5s\n")
+	passes("q")
+	return []byte(b.String())
+}
+
+func TestPare_KeepsHalfTheRoomOfASplitBlockForItsFirstLines(t *testing.T) {
+	// In each log, the block that is split has matched lines far from each other, and
+	// each of them is kept with a marker after it. The lines of the block from its
+	// first on get half of the room before any matched line further down, so the
+	// output says what the first failure was, and not only which tests failed.
+	for name, tc := range map[string]struct {
+		in   []byte
+		want string
+	}{
+		// A test has 26 lines, and line 21 is the `--- FAIL` line of the first one.
+		// What a test logged has 1,307 bytes, so no two `--- FAIL` lines are near
+		// each other, and there are more of them than fit. Half of the room holds
+		// the first two tests and 18 lines of the third. The rest holds the
+		// `--- FAIL` lines of the tests 4 to 72.
+		"300 failed tests": {
+			failedRun(300, 25),
+			"1-15 21-91 99 125 151 177 203 229 255 281 307 333 359 385 411 437 463 489 515 541 567 593 619 645 671 697 723 " +
+				"749 775 801 827 853 879 905 931 957 983 1009 1035 1061 1087 1113 1139 1165 1191 1217 1243 1269 1295 1321 " +
+				"1347 1373 1399 1425 1451 1477 1503 1529 1555 1581 1607 1633 1659 1685 1711 1737 1763 1789 1815 1841 1867 " +
+				"7828-7842",
+		},
+		// All 30 `--- FAIL` lines fit in less than half of the room. The lines from
+		// the first on get what they leave: the first four tests and 10 lines of the
+		// fifth. Lines 801 and 802 are the two `FAIL` lines of the package, which
+		// touch the block and match.
+		"30 failed tests": {
+			failedRun(30, 25),
+			"1-15 21-135 151 177 203 229 255 281 307 333 359 385 411 437 463 489 515 541 567 593 619 645 671 697 723 749 " +
+				"775 801-802 808-822",
+		},
+		// Line 828 is the `--- FAIL` line of TestX. The verdicts of its failed
+		// subtests 6 to 150 are one run with it, which has more than half of the
+		// room. The matched lines get all the room that the first half leaves, so
+		// the run is kept, and so is the verdict of subtest 390, which is line 1218.
+		"a run of near matched lines and one far below it": {
+			subtestRun(400, append(every(6, 150), 390)...), "1-15 828-1031 1218 1616-1630",
+		},
+	} {
+		opts := testProfile(t)
+		res := Pare(tc.in, opts)
+		if got := keptNumbers(t, tc.in, res.Output); got != tc.want {
+			t.Errorf("%s: kept the lines %s, want %s", name, got, tc.want)
+		}
+		assertInvariants(t, tc.in, opts, res)
+	}
+}
+
 // randomSubtestRun is the output of `go test -v` for a run of 5 to 40 tests that pass,
 // apart from one with 10 to 300 subtests. A subtest fails with the probability
 // 1/oneIn, and at least one fails. A test that passes logs up to 2 lines, and a
@@ -677,16 +748,18 @@ func TestPare_KeepsTheMatchedLinesOfASplitBlockBeforeItsOtherLines(t *testing.T)
 	// not show whole. That is the block of the test with subtests, which starts with
 	// its `--- FAIL` line and holds the verdicts of the subtests. When it is too long
 	// for the room beside the floor and is split, its lines after the lead are kept in
-	// this order. First the runs: the matched lines, and the lines between two of
-	// them when those are no longer than one line may be. A line of a run is kept
-	// only with the lines of the runs before it, and the output without its other
-	// lines of the rest has no room for the first line of a run that is not kept.
-	// Then the other lines: one is kept only with every line of the rest before it,
-	// and the output has no room for the first line that is not kept. The lines are
-	// looked at up to the tail of the first fit.
+	// this order. First its lines from the first on, as long as the output is no
+	// larger than the middle between its size without any of these lines and the
+	// budget. Then the runs: the matched lines, and the lines between two of them
+	// when those are no longer than one line may be. A line of a run is kept only
+	// with the lines of the runs before it, and the output without the other lines
+	// that follow those of the first step has no room for the first line of a run
+	// that is not kept. Then the other lines: one is kept only with every line of the
+	// rest before it, and the output has no room for the first line that is not kept.
+	// The lines are looked at up to the tail of the first fit.
 	r := rand.New(rand.NewSource(12))
 	re := regexp.MustCompile(`^\s*--- FAIL:|^FAIL\b`)
-	checked, apart, lost, reached := 0, 0, 0, 0
+	checked, apart, lost, halved, reached := 0, 0, 0, 0, 0
 	for iter := 0; iter < 1000; iter++ {
 		in := randomSubtestRun(r, []int{3, 12, 50}[iter%3])
 		opts := Options{
@@ -761,25 +834,61 @@ func TestPare_KeepsTheMatchedLinesOfASplitBlockBeforeItsOtherLines(t *testing.T)
 		if lay.size(combine(plan, []span{{other, other + 1}})) <= opts.BudgetBytes {
 			fail("line %d is not kept, and the budget has room for it", other)
 		}
+		if run < 0 {
+			continue
+		}
+		// A line of a run is not kept, so no line of the rest touches the tail. The
+		// lines that the output keeps at its end are then the tail, and the rest
+		// ends where the block ends or the tail starts. outside is the output without
+		// the lines of the rest, and halfEnd is where the lines of the first step end.
+		tail := n
+		for tail > 0 && kept[tail-1] {
+			tail--
+		}
+		end := min(blk.end, tail)
+		var outside []span
+		for _, sp := range plan {
+			for i := sp.start; i < sp.end; i++ {
+				if i < lead.end || i >= end {
+					outside = append(outside, span{i, i + 1})
+				}
+			}
+		}
+		half := (lay.size(combine(outside)) + opts.BudgetBytes) / 2
+		halfEnd := lead.end
+		for halfEnd+1 < end && lay.size(combine(outside, []span{{lead.start, halfEnd + 1}})) <= half {
+			halfEnd++
+		}
+		if other < halfEnd {
+			fail("line %d is not kept, and the half of the room for the first lines of the rest holds the lines up to %d", other, halfEnd)
+		}
 		if run <= other {
 			continue
 		}
 		lost++
-		var matched []span
+		// matched is the output without the other lines that follow those of the
+		// first step, and all is the output without any other line of the rest.
+		var matched, all []span
 		for _, sp := range plan {
 			for i := sp.start; i < sp.end; i++ {
 				if i < lead.end || i >= other || covers(runs, i) {
+					all = append(all, span{i, i + 1})
+				}
+				if i < halfEnd || i >= other || covers(runs, i) {
 					matched = append(matched, span{i, i + 1})
 				}
 			}
 		}
 		if lay.size(combine(matched, []span{{run, run + 1}})) <= opts.BudgetBytes {
-			fail("line %d of a run is not kept, and without the other lines of the rest the budget has room for it", run)
+			fail("line %d of a run is not kept, and without the other lines after line %d the budget has room for it", run, halfEnd)
+		}
+		if lay.size(combine(all, []span{{run, run + 1}})) <= opts.BudgetBytes {
+			halved++
 		}
 	}
-	if checked < 300 || apart < 200 || lost < 100 || reached < 50 {
-		t.Fatalf("%d logs had a block to split, %d of them kept a run after a marker, %d lost a line of a run with room for other lines, and in %d the other lines reached a run: the generator no longer reaches the rule",
-			checked, apart, lost, reached)
+	if checked < 300 || apart < 200 || lost < 100 || halved < 100 || reached < 50 {
+		t.Fatalf("%d logs had a block to split, %d of them kept a run after a marker, %d lost a line of a run with room for other lines, %d of those to the half of the room for the first lines, and in %d the other lines reached a run: the generator no longer reaches the rule",
+			checked, apart, lost, halved, reached)
 	}
 }
 
