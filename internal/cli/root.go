@@ -82,7 +82,8 @@ func newRootCmd() *cobra.Command {
 				"the budget, the context goes first, then the latest error lines, then lines of\n"+
 				"the head and the tail. The first error line that the head and the tail do not\n"+
 				"show goes last: it is dropped only if it does not fit beside the error lines\n"+
-				"before it and a head and a tail of %d lines each.\n\n",
+				"before it and a head and a tail of %d lines each. To make room for it, the head\n"+
+				"gives up lines before the tail gives up an error line.\n\n",
 				budget.LineShare, budget.MinLineBytes, budget.FloorLines) +
 			fmt.Sprintf("The output never exceeds a budget of %d bytes or more. It can exceed a smaller\n"+
 				"one, because the first and last %d lines are always kept (fewer if --head or\n"+

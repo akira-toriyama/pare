@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -332,6 +333,56 @@ func longLog(n, width int, special map[int]string) []byte {
 	return []byte(b.String())
 }
 
+// errorsAt is the special lines of a longLog in which the lines nums, by their number
+// from 1, are error lines of width bytes. Like the other lines of that log, they
+// start with their number.
+func errorsAt(width int, nums ...int) map[int]string {
+	special := make(map[int]string, len(nums))
+	for _, i := range nums {
+		special[i] = fmt.Sprintf("%05d error %s", i, strings.Repeat(".", width-12))
+	}
+	return special
+}
+
+func through(from, to int) []int {
+	nums := make([]int, 0, to-from+1)
+	for i := from; i <= to; i++ {
+		nums = append(nums, i)
+	}
+	return nums
+}
+
+// keptLines names the lines of a longLog that are in out, as ranges of their
+// numbers: "1-3 200 398-400". A line that is cut still starts with its number.
+func keptLines(t *testing.T, out []byte) string {
+	t.Helper()
+	var nums []int
+	for _, ln := range strings.Split(strings.TrimSuffix(string(out), "\n"), "\n") {
+		if lineMarkerRe.MatchString(ln) {
+			continue
+		}
+		i, err := strconv.Atoi(ln[:min(len(ln), 5)])
+		if err != nil {
+			t.Fatalf("output line does not start with its number: %.40q", ln)
+		}
+		nums = append(nums, i)
+	}
+	var ranges []string
+	for i := 0; i < len(nums); {
+		j := i
+		for j+1 < len(nums) && nums[j+1] == nums[j]+1 {
+			j++
+		}
+		if i == j {
+			ranges = append(ranges, strconv.Itoa(nums[i]))
+		} else {
+			ranges = append(ranges, fmt.Sprintf("%d-%d", nums[i], nums[j]))
+		}
+		i = j + 1
+	}
+	return strings.Join(ranges, " ")
+}
+
 func TestPare_HeadAndTailShrinkToKeepTheFirstErrorTheyDoNotShow(t *testing.T) {
 	// In each log, head and tail at the first size that fits the budget leave no room
 	// for the error line, and fewer lines of them do. With lines of 406 bytes that
@@ -362,15 +413,81 @@ func TestPare_HeadAndTailShrinkToKeepTheFirstErrorTheyDoNotShow(t *testing.T) {
 	}
 }
 
-func TestPare_HeadAndTailStayWhenTheErrorBlockCannotFit(t *testing.T) {
-	// 200 adjacent error lines are one block of 16 KB. No head and tail leave room
-	// for it, so they keep the lines they have without it.
-	in := []byte(numbered(300) + strings.Repeat("error: "+strings.Repeat("x", 72)+"\n", 200) + numbered(300))
+func TestPare_SplitsTheErrorBlockThatDoesNotFitBesideTheFloor(t *testing.T) {
+	// In each log, the first error block that head and tail do not show is a run of
+	// error lines too long for the room beside the floor. Head and tail give up lines
+	// for its first line that they do not show, and for no line after it: the next
+	// lines of the run fill the room that is left.
+	for name, tc := range map[string]struct {
+		in   []byte
+		want string
+	}{
+		// Lines of 5 KB are cut to 1/8 of the budget. Head and tail first fit at 3 and
+		// 4 lines, and the floor leaves room for one more line.
+		"2 lines of 5 KB": {longLog(400, 5000, errorsAt(5000, 200, 201)), "1-3 200 398-400"},
+		// Head and tail first fit at 10 lines each. 9 lines each leave room for one
+		// error line, and the floor would leave room for 13 of the 14.
+		"14 lines of 406 bytes": {longLog(61, 406, errorsAt(406, through(24, 37)...)), "1-9 24 53-61"},
+		// For comparison, a run that fits beside the floor: it is kept whole.
+		"13 lines of 406 bytes": {longLog(61, 406, errorsAt(406, through(24, 36)...)), "1-3 24-36 59-61"},
+		// The requested head and tail leave room for 70 lines of 80 bytes, so they
+		// keep every line they have.
+		"200 lines of 80 bytes":         {longLog(800, 80, errorsAt(80, through(301, 500)...)), "1-15 301-370 786-800"},
+		"a run that starts in the head": {longLog(800, 80, errorsAt(80, through(11, 400)...)), "1-85 786-800"},
+		"a run that reaches the end":    {longLog(800, 80, errorsAt(80, through(401, 800)...)), "1-15 401-470 786-800"},
+	} {
+		opts := Defaults()
+		opts.Matchers = defaultMatchers(t)
+		res := Pare(tc.in, opts)
+		if got := keptLines(t, res.Output); got != tc.want {
+			t.Errorf("%s: kept the lines %s, want %s", name, got, tc.want)
+		}
+		assertInvariants(t, tc.in, opts, res)
+	}
+}
+
+func TestPare_HeadAndTailStayWhenTheStartOfTheErrorBlockCannotFit(t *testing.T) {
+	// Lines of 406 bytes, of which 20 fit the budget. Lines 4 to 40 are error lines,
+	// and head and tail first fit at 17 and 3 lines. The lines of the block up to the
+	// first one that the head does not show are lines 4 to 18. With the floor they are
+	// 21 lines, so head and tail keep the lines they have.
+	in := longLog(61, 406, errorsAt(406, through(4, 40)...))
 	opts := Defaults()
+	opts.Head, opts.Tail = 30, 3
 	want := Pare(in, opts)
 	opts.Matchers = defaultMatchers(t)
-	if got := Pare(in, opts); string(got.Output) != string(want.Output) {
-		t.Fatalf("head and tail shrank for a block that is not kept:\n got %s\nwant %s", got.Output, want.Output)
+	got := Pare(in, opts)
+	if string(got.Output) != string(want.Output) {
+		t.Fatalf("head and tail gave up lines for a block that is not kept: kept the lines %s, want %s",
+			keptLines(t, got.Output), keptLines(t, want.Output))
+	}
+	if kept := keptLines(t, got.Output); kept != "1-17 59-61" {
+		t.Fatalf("kept the lines %s, want 1-17 59-61", kept)
+	}
+}
+
+func TestPare_TheHeadGivesUpLinesBeforeTheTailGivesUpAnErrorLine(t *testing.T) {
+	// Lines of 406 bytes. In the first log, head and tail first fit at 10 lines each,
+	// and the tail starts with the error line 52. Line 31 needs the room of two lines,
+	// and both come from the head. In the second log the requested head is the floor,
+	// so the room for the lines 31 to 33 comes from the tail, which starts with the
+	// error line 47.
+	for name, tc := range map[string]struct {
+		in   []byte
+		head int
+		want string
+	}{
+		"the head has lines to give": {longLog(61, 406, errorsAt(406, 31, 52)), 15, "1-8 31 52-61"},
+		"the head is at its floor":   {longLog(61, 406, errorsAt(406, 31, 32, 33, 47)), 3, "1-3 31-33 49-61"},
+	} {
+		opts := Defaults()
+		opts.Head = tc.head
+		opts.Matchers = defaultMatchers(t)
+		res := Pare(tc.in, opts)
+		if got := keptLines(t, res.Output); got != tc.want {
+			t.Errorf("%s: kept the lines %s, want %s", name, got, tc.want)
+		}
+		assertInvariants(t, tc.in, opts, res)
 	}
 }
 
@@ -411,7 +528,7 @@ func TestPare_KeepsTheFirstBlockHeadAndTailDoNotShowIfItFitsBesideTheFloor(t *te
 		floorH, floorT := min(opts.Head, FloorLines), min(opts.Tail, FloorLines)
 		h, tl := opts.Head, opts.Tail
 		for lay.size(baseSpans(h, tl, n)) > opts.BudgetBytes && (h > floorH || tl > floorT) {
-			h, tl = shrinkOne(h, tl, floorH, floorT)
+			h, tl = shrinkOne(h, tl, floorH, floorT, false)
 		}
 		first := slices.IndexFunc(blocks, func(blk span) bool { return blk.end > h && blk.start < n-tl })
 		floor := combine(baseSpans(floorH, floorT, n), blocks[:first+1])
@@ -431,6 +548,167 @@ func TestPare_KeepsTheFirstBlockHeadAndTailDoNotShowIfItFitsBesideTheFloor(t *te
 	}
 	if checked < 500 {
 		t.Fatalf("only %d logs had a block to check: the generator no longer reaches the rule", checked)
+	}
+}
+
+// runLog is a random log of n numbered lines in which the error lines come in runs: a
+// line starts a run with probability 1/15, and a run goes on with probability 1/2.
+// errs holds the error lines. The lines are numbered, so a line of the output is one
+// line of the input, and none is long enough to be cut.
+func runLog(r *rand.Rand, n int) (in []byte, errs []int) {
+	var b strings.Builder
+	run := false
+	for i := range n {
+		if run {
+			run = r.Intn(2) == 0
+		} else {
+			run = r.Intn(15) == 0
+		}
+		fmt.Fprintf(&b, "%03d ", i)
+		if run {
+			b.WriteString("error ")
+			errs = append(errs, i)
+		}
+		b.WriteString(strings.Repeat("y", r.Intn(60)))
+		b.WriteByte('\n')
+	}
+	return []byte(b.String()), errs
+}
+
+// firstFit is head and tail at the first size that fits the budget alone, taken in
+// the order in which Pare shrinks them before it holds a block. ok is false when
+// they do not fit at the floor either.
+func firstFit(lay layout, n int, opts Options) (h, t int, ok bool) {
+	floorH, floorT := min(opts.Head, FloorLines), min(opts.Tail, FloorLines)
+	h, t = min(opts.Head, n), min(opts.Tail, n)
+	for lay.size(baseSpans(h, t, n)) > opts.BudgetBytes {
+		if h <= floorH && t <= floorT {
+			return h, t, false
+		}
+		h, t = shrinkOne(h, t, floorH, floorT, false)
+	}
+	return h, t, true
+}
+
+func TestPare_KeepsTheStartOfTheFirstBlockThatDoesNotFitBesideTheFloor(t *testing.T) {
+	// The rule for a block that is split, over random logs: take head and tail at the
+	// first size that fits the budget alone, and the first error block they do not
+	// show whole. When that block is too long for the room beside the floor, its lines
+	// up to the first one that head and tail do not show are in the output, with the
+	// blocks before it, whenever these fit beside the floor. Of its lines after that,
+	// the output has the first ones and no later one.
+	r := rand.New(rand.NewSource(5))
+	re := regexp.MustCompile(`error`)
+	checked := 0
+	for iter := 0; iter < 6000; iter++ {
+		n := 20 + r.Intn(100)
+		in, errs := runLog(r, n)
+		opts := Options{
+			BudgetBytes: 100 + r.Intn(1500), Head: r.Intn(20), Tail: r.Intn(20), Context: r.Intn(3),
+			Matchers: []*regexp.Regexp{re},
+		}
+		res := Pare(in, opts)
+		if len(in) <= opts.BudgetBytes {
+			continue
+		}
+
+		lines, trailingNL := splitLines(in)
+		lay := newLayout(lines, trailingNL, "")
+		blocks := expandBlocks(coreSpans(lines, errs, ExtentLine), 0, n)
+		h, tl, ok := firstFit(lay, n, opts)
+		first := slices.IndexFunc(blocks, func(blk span) bool { return blk.end > h && blk.start < n-tl })
+		if !ok || first < 0 {
+			continue
+		}
+		floor := baseSpans(min(opts.Head, FloorLines), min(opts.Tail, FloorLines), n)
+		blk := blocks[first]
+		lead := span{blk.start, max(blk.start, h) + 1}
+		held := combine(blocks[:first], []span{lead})
+		if lay.size(combine(floor, blocks[:first+1])) <= opts.BudgetBytes || lay.size(combine(floor, held)) > opts.BudgetBytes {
+			continue
+		}
+		checked++
+		kept := make(map[string]bool)
+		for _, ln := range strings.Split(string(res.Output), "\n") {
+			kept[ln] = true
+		}
+		for _, sp := range held {
+			for i := sp.start; i < sp.end; i++ {
+				if !kept[lines[i]] {
+					t.Fatalf("line %d of %v fits beside the floor and is not kept (budget %d, head %d, tail %d):\n%s",
+						i, held, opts.BudgetBytes, opts.Head, opts.Tail, res.Output)
+				}
+			}
+		}
+		// Before the tail of the first fit, a line of the block is in the output only
+		// as one of the block's first lines.
+		for i := lead.end; i < min(blk.end, n-tl); i++ {
+			if kept[lines[i]] && !kept[lines[i-1]] {
+				t.Fatalf("line %d of block %v is kept without the line before it (budget %d, head %d, tail %d):\n%s",
+					i, blk, opts.BudgetBytes, opts.Head, opts.Tail, res.Output)
+			}
+		}
+	}
+	if checked < 100 {
+		t.Fatalf("only %d logs had a block to split: the generator no longer reaches the rule", checked)
+	}
+}
+
+func TestPare_TheTailGivesUpAnErrorLineOnlyWithTheHeadAtItsFloor(t *testing.T) {
+	// The order in which head and tail give up lines for the blocks they hold, over
+	// random logs: take head and tail at the first size that fits the budget alone.
+	// When an error line of that tail is not in the output, the head is at its floor:
+	// the output has none of the head's lines above the floor, apart from error
+	// lines, which the held blocks keep.
+	r := rand.New(rand.NewSource(6))
+	re := regexp.MustCompile(`error`)
+	lost, stayed := 0, 0
+	for iter := 0; iter < 6000; iter++ {
+		n := 20 + r.Intn(100)
+		in, errs := runLog(r, n)
+		opts := Options{
+			BudgetBytes: 100 + r.Intn(1500), Head: r.Intn(20), Tail: r.Intn(20), Context: r.Intn(3),
+			Matchers: []*regexp.Regexp{re},
+		}
+		res := Pare(in, opts)
+		if len(in) <= opts.BudgetBytes {
+			continue
+		}
+
+		lines, trailingNL := splitLines(in)
+		h, tl, ok := firstFit(newLayout(lines, trailingNL, ""), n, opts)
+		if !ok {
+			continue
+		}
+		kept := make(map[string]bool)
+		for _, ln := range strings.Split(string(res.Output), "\n") {
+			kept[ln] = true
+		}
+		from, _ := slices.BinarySearch(errs, n-tl)
+		inTail := errs[from:]
+		if len(inTail) == 0 {
+			continue
+		}
+		if !slices.ContainsFunc(inTail, func(i int) bool { return !kept[lines[i]] }) {
+			// The tail kept its error lines. Count the logs in which head and tail
+			// gave up a line all the same.
+			if slices.ContainsFunc(baseSpans(h, tl, n), func(sp span) bool {
+				return slices.ContainsFunc(lines[sp.start:sp.end], func(ln string) bool { return !kept[ln] })
+			}) {
+				stayed++
+			}
+			continue
+		}
+		lost++
+		for i := min(opts.Head, FloorLines); i < h; i++ {
+			if kept[lines[i]] && !slices.Contains(errs, i) {
+				t.Fatalf("the tail gave up an error line while the head had line %d to give (budget %d, head %d, tail %d):\n%s",
+					i, opts.BudgetBytes, opts.Head, opts.Tail, res.Output)
+			}
+		}
+	}
+	if lost < 50 || stayed < 300 {
+		t.Fatalf("the tail lost an error line in %d logs and kept them under pressure in %d: the generator no longer reaches the rule", lost, stayed)
 	}
 }
 
@@ -725,5 +1003,90 @@ func TestPare_DroppingLastBlockNeverGrowsOutput(t *testing.T) {
 				t.Fatalf("dropping block %d grew the output %d -> %d\nbase=%v blocks=%v lines=%q", k-1, b, a, base, blocks, lines)
 			}
 		}
+	}
+}
+
+func TestPare_ALineLessOfASplitBlockNeverGrowsOutput(t *testing.T) {
+	// The monotonicity the second bisection of Phase B relies on: with the blocks
+	// before it kept, a block that keeps one line less of its start gives an output
+	// no larger. As in Pare, the block keeps its first line that the head does not
+	// show and never its last line before the tail, so the line after the kept ones
+	// is omitted. The blocks are random spans, apart from each other as merged error
+	// blocks are.
+	r := rand.New(rand.NewSource(4))
+	compared := 0
+	for iter := 0; iter < 2000; iter++ {
+		lines, trailingNL := splitLines(randomInput(r, 2+r.Intn(80)))
+		n := len(lines)
+		tee := ""
+		if r.Intn(2) == 0 {
+			tee = "/tmp/full.log"
+		}
+		lay := newLayout(lines, trailingNL, tee)
+		h, tl := r.Intn(6), r.Intn(6)
+		base := baseSpans(h, tl, n)
+		var spans []span
+		for i := r.Intn(4); i > 0; i-- {
+			s := r.Intn(n)
+			spans = append(spans, span{s, s + 1 + r.Intn(n-s)})
+		}
+		blocks := mergeSpans(spans)
+		for k, blk := range blocks {
+			before := combine(base, blocks[:k])
+			for end := max(blk.start, h) + 2; end < min(blk.end, n-tl); end++ {
+				compared++
+				shorter := lay.size(combine(before, []span{{blk.start, end - 1}}))
+				longer := lay.size(combine(before, []span{{blk.start, end}}))
+				if shorter > longer {
+					t.Fatalf("ending block %v at %d instead of %d grew the output %d -> %d\nbase=%v blocks=%v lines=%q",
+						blk, end-1, end, longer, shorter, base, blocks, lines)
+				}
+			}
+		}
+	}
+	if compared < 10000 {
+		t.Fatalf("only %d pairs compared: the generator no longer reaches the rule", compared)
+	}
+}
+
+func TestPare_ALineOfHeadOrTailFreesAtMostItsBytes(t *testing.T) {
+	// The bound that lets Pare skip measuring while head and tail give up lines:
+	// with any blocks kept, one line less of the head or of the tail makes the
+	// output smaller by at most the bytes of that line and its newline.
+	r := rand.New(rand.NewSource(8))
+	compared := 0
+	for iter := 0; iter < 2000; iter++ {
+		lines, trailingNL := splitLines(randomInput(r, 2+r.Intn(80)))
+		n := len(lines)
+		tee := ""
+		if r.Intn(2) == 0 {
+			tee = "/tmp/full.log"
+		}
+		lay := newLayout(lines, trailingNL, tee)
+		var spans []span
+		for i := r.Intn(4); i > 0; i-- {
+			s := r.Intn(n)
+			spans = append(spans, span{s, s + 1 + r.Intn(n-s)})
+		}
+		blocks := mergeSpans(spans)
+		size := func(h, tl int) int { return lay.size(combine(baseSpans(h, tl, n), blocks)) }
+		for i := 0; i < 20; i++ {
+			h, tl := r.Intn(n+1), r.Intn(n+1)
+			if h > 0 {
+				compared++
+				if freed := size(h, tl) - size(h-1, tl); freed > len(lines[h-1])+1 {
+					t.Fatalf("line %d of the head freed %d bytes\nhead=%d tail=%d blocks=%v lines=%q", h-1, freed, h, tl, blocks, lines)
+				}
+			}
+			if tl > 0 {
+				compared++
+				if freed := size(h, tl) - size(h, tl-1); freed > len(lines[n-tl])+1 {
+					t.Fatalf("line %d of the tail freed %d bytes\nhead=%d tail=%d blocks=%v lines=%q", n-tl, freed, h, tl, blocks, lines)
+				}
+			}
+		}
+	}
+	if compared < 10000 {
+		t.Fatalf("only %d pairs compared: the generator no longer reaches the rule", compared)
 	}
 }

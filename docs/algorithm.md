@@ -39,7 +39,7 @@ deterministic, no I/O — so it is unit-tested directly.
    1. **Context** — reduce the context radius from `Context` down to `0`.
    2. **Drop error blocks from the back** — discard the newest (highest-line)
       blocks first, keeping the oldest. One block is not discarded at this step
-      when it fits beside the floor of the next step:
+      when it, or the start of it, fits beside the floor of the next step:
       [the error block that head and tail make room for](#the-error-block-that-head-and-tail-make-room-for).
    3. **Shrink head/tail toward the floor** — as a last resort, reduce head and
       tail down to a floor of 3 lines each, or to what the caller asked for if
@@ -102,24 +102,61 @@ and a head and tail that fill the budget alone would lose it the same way.
   lines fit, an error line 12 lines from the end is that block.
 - **The blocks before it are kept with it.** They lie in the head, and pare keeps the
   oldest blocks first.
-- **It is kept at context 0, and only if it fits beside the floor** together with the
-  blocks before it. If it does not, head and tail give up no line for it, and step 5.2
-  discards it like any other block. A block is never split, so a run of adjacent
-  matching lines that is too long for the room beside the floor is dropped whole.
+- **It is kept at context 0, and whole if it fits beside the floor** together with the
+  blocks before it.
+- **A block too long for that is split.** Head and tail give up lines for its lines
+  up to the first one that they do not show, if these fit beside the floor together
+  with the blocks before it. They give up no line for the lines after that one: those
+  are kept from the first on, as far as the budget has room. Measured on 2026-12-27
+  with the default flags, on 400 lines of 5 KB of which lines 200 and 201 are error
+  lines: the output holds 3 lines of the head, line 200 and 3 lines of the tail. On
+  800 lines of 80 bytes of which lines 301 to 500 are error lines, it holds the 15
+  lines of the head, lines 301 to 370 and the 15 lines of the tail. If the lines up
+  to the first one that head and tail do not show do not fit beside the floor, head
+  and tail give up no line, and step 5.2 discards the block like any other.
+- **A split block gets less room than a whole one.** Keeping every line of it that
+  fits beside the floor was rejected for the reason given for later blocks below: a
+  log with a long run of error lines would lose head and tail down to the floor. So a
+  run that is one line too long keeps fewer lines than a run that fits. Measured on
+  2026-12-27 with the default flags, on 61 lines of 406 bytes: a run of 13 error
+  lines is kept whole between 3 lines of the head and 3 of the tail, and a run of 14
+  keeps its first line between 9 lines of the head and 9 of the tail.
 - **No later block is kept this way.** Keeping as many blocks as fit beside the floor
   was rejected: every log with many errors would lose head and tail down to the
   floor, for errors that often follow from the first.
-- **The tail can give up an error line that it showed at that size.** That line is a
-  later block than the one head and tail make room for, and step 5.2 keeps it only if
-  it fits together with every block before it. Measured on 2026-12-25 with the default
-  flags, on 61 lines of 406 bytes of which lines 31 and 52 are error lines: head and
-  tail first fit at 10 lines each, so the tail shows line 52. The output holds 9 lines
-  of the head, line 31 and 9 lines of the tail, and not line 52.
+- **The head gives up lines before the tail gives up an error line.** Until head and
+  tail fit the budget alone, each line comes from the side that is further above its
+  floor. After that, while the next line of the tail is in an error block that head
+  and tail do not make room for, the lines come from the head, down to its floor. If
+  the tail gave up that line, step 5.2 would keep it only if its block fits together
+  with every block before it. Measured on 2026-12-27 with the default flags, on 61
+  lines of 406 bytes of which lines 31 and 52 are error lines: head and tail first
+  fit at 10 lines each, so the tail starts with line 52. The output holds 8 lines of
+  the head, line 31 and those 10 lines of the tail.
+- **With the head at its floor, the tail gives up the error line.** Measured on
+  2026-12-27 with `--head 3`, on 61 lines of 406 bytes of which lines 31 to 33 and 47
+  are error lines: the tail starts with line 47, and the output holds 3 lines of the
+  head, lines 31 to 33 and the last 13 lines. Keeping the error lines of the tail and
+  giving up the lines between them was rejected: each line taken from between two
+  kept lines leaves a marker in its place, so a short line frees little room or none.
 
 `TestPare_HeadAndTailShrinkToKeepTheFirstErrorTheyDoNotShow`,
-`TestPare_HeadAndTailStayWhenTheErrorBlockCannotFit` and
-`TestPare_KeepsTheFirstBlockHeadAndTailDoNotShowIfItFitsBesideTheFloor` in
-`internal/budget/budget_test.go` pin these rules.
+`TestPare_SplitsTheErrorBlockThatDoesNotFitBesideTheFloor`,
+`TestPare_HeadAndTailStayWhenTheStartOfTheErrorBlockCannotFit` and
+`TestPare_TheHeadGivesUpLinesBeforeTheTailGivesUpAnErrorLine` in
+`internal/budget/budget_test.go` pin these rules on fixed logs, which include the
+logs measured above. Over random logs,
+`TestPare_KeepsTheFirstBlockHeadAndTailDoNotShowIfItFitsBesideTheFloor`,
+`TestPare_KeepsTheStartOfTheFirstBlockThatDoesNotFitBesideTheFloor` and
+`TestPare_TheTailGivesUpAnErrorLineOnlyWithTheHeadAtItsFloor` pin them.
+
+The head gives up its lines also when that makes no room for the error line of the
+tail, and no test pins this cost. A line between two error lines that stay leaves a
+marker in its place. Measured on 2026-12-27 with the default flags, on 61 lines of 406
+bytes of which lines 31 and 48 are error lines, and in which lines 1 to 15 alternate
+between a line of 7 bytes and an error line of 300 bytes: head and tail first fit at 14
+lines each, so the tail starts with line 48. The output holds lines 1 to 4, the error
+lines 6 to 14 with a marker before each, line 31 and the last 13 lines, without line 48.
 
 ## Profiles
 

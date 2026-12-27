@@ -108,6 +108,8 @@ var longLineInputs = []string{
 	strings.Repeat(strings.Repeat("y", 700)+"\n", 6),
 	strings.Repeat("\x1b[32m日本語\x1b[0m ", 200) + "error: 壊れた\r" + strings.Repeat("\x1b]8;;http://e/\x07é\x1b]8;;\x07", 200) + "\n",
 	strings.Repeat("ok\n", 50) + "--- FAIL: TestX\n\t" + strings.Repeat("got ", 800) + "\n" + strings.Repeat("ok\n", 50),
+	// A run of error lines that the floor leaves room for one of.
+	strings.Repeat(strings.Repeat("y", 700)+"\n", 6) + strings.Repeat("error: "+strings.Repeat("z", 700)+"\n", 3) + strings.Repeat(strings.Repeat("y", 700)+"\n", 6),
 }
 
 func FuzzPare(f *testing.F) {
