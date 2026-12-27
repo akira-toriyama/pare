@@ -218,6 +218,8 @@ minute on 12 cores, and prints this table (measured on 2026-12-27):
 - **Only lines lost** counts the logs whose new output lacks lines of the old one and
   holds no line that the old one lacks.
 
+In the last four columns, a line cut in the middle counts as a line that the output holds.
+
 Both commits must have `budget.LookupProfile`, which 329a1d7 added. A change to the logs
 in `internal/budgetdiff/logs.go` makes the table above stale, and
 `TestKinds_GenerateTheSameLogsOnEveryRun` fails until its hash is updated.
