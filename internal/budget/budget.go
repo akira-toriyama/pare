@@ -95,11 +95,15 @@ type span struct{ start, end int }
 // the floor, head/tail give up lines to keep them. The last of them is the first
 // error block that head/tail do not show when they fit the budget alone: the error
 // a blind `| tail` loses, and a head and tail that fill the budget would lose it
-// the same way. A block too long to fit there is split: head/tail give up lines
-// for its lines up to the first one they do not show, and its next lines are kept
-// only where room is left. While head/tail give up lines, the head gives first when
-// the tail would lose an error line. docs/algorithm.md has the alternatives that
-// were rejected.
+// the same way. A block too long to fit there is cut down in two steps. If its
+// lines that head/tail do not show start above its first matched line, the lines
+// above that line are taken off it: `go test -v` prints the body of a failed test
+// above the `--- FAIL` line. If what is left is still too long, it is split:
+// head/tail give up lines for its lines up to the first one they do not show. The
+// other lines of the block are kept only where room is left, the nearest to the
+// kept ones first. While head/tail give up lines, the head gives first when the
+// tail would lose an error line. docs/algorithm.md has the alternatives that were
+// rejected.
 //
 // Candidate plans are measured with layout.size and only the chosen one is
 // rendered: rendering every one took 38 seconds on a log of 40,000 lines.
@@ -166,7 +170,9 @@ func Pare(input []byte, opts Options) Result {
 	// unknown until head/tail fit alone, because heldBack reads which blocks they
 	// show then. split says that the last of them is the start of a block that was
 	// too long to hold whole, and that blocks0[held] is the rest of that block.
-	held, split := -1, false
+	// above is the lines that were taken off the start of the last held block, up to
+	// its first matched line. From then on they are in no block of blocks0.
+	held, split, above := -1, false, span{}
 	// shortA and shortB put off the measurements that cannot fit. A measurement sets
 	// shortA to the least by which a plan of Phase A is over the budget, and shortB
 	// to the bytes by which the held blocks of Phase B are over it. Each line that
@@ -215,16 +221,30 @@ func Pare(input []byte, opts Options) Result {
 			held = heldBack(blocks0, base)
 			floor := baseSpans(floorH, floorT, n)
 			if held > 0 && !fits(combine(floor, blocks0[:held])) {
-				// The block that base does not show is too long. What is held of
-				// it ends with its first line that base does not show: before
-				// that line are the lines of it that the head shows. lead is
-				// never the whole block, which was just measured not to fit.
-				b := blocks0[held-1]
+				// The block that base does not show is too long. With ExtentBlock
+				// it can start with lines above its first matched line m. If the
+				// first line that base does not show is one of them, a block held
+				// from its start would keep them in place of m, the line that names
+				// the failure. So they are taken off, and b starts with m.
+				before, b, body := blocks0[:held-1], blocks0[held-1], span{}
+				i, _ := slices.BinarySearch(matchIdx, b.start)
+				if m := matchIdx[i]; m > max(b.start, h) {
+					body, b = span{b.start, m}, span{m, b.end}
+				}
+				// What is held of a block that is split ends with its first line
+				// that base does not show: before that line are the lines of it
+				// that the head shows. lead is never the whole of b: b was measured
+				// not to fit, by the check above or, when lines were taken off it,
+				// by the case before this one.
 				lead := span{b.start, max(b.start, h) + 1}
-				if fits(combine(floor, blocks0[:held-1], []span{lead})) {
-					blocks0 = slices.Concat(blocks0[:held-1], []span{lead, {lead.end, b.end}}, blocks0[held:])
-					split = true
-				} else {
+				switch {
+				case body.start < body.end && fits(combine(floor, before, []span{b})):
+					blocks0 = slices.Concat(before, []span{b}, blocks0[held:])
+					above = body
+				case fits(combine(floor, before, []span{lead})):
+					blocks0 = slices.Concat(before, []span{lead, {lead.end, b.end}}, blocks0[held:])
+					split, above = true, body
+				default:
 					held = 0
 				}
 			}
@@ -235,7 +255,8 @@ func Pare(input []byte, opts Options) Result {
 		if held >= 0 && shortB <= 0 {
 			k := largest(held, len(blocks0), fitsK)
 			plan := combine(base, blocks0[:k])
-			if split && k == held {
+			switch {
+			case split && k == held:
 				// The rest of the split block does not fit whole, so it starts
 				// before the tail. Its lines are added from the first, and never
 				// the last one before the tail: with that one the block is whole.
@@ -244,6 +265,23 @@ func Pare(input []byte, opts Options) Result {
 				lead, rest := blocks0[held-1], blocks0[held]
 				upTo := func(end int) []span { return combine(plan, []span{{lead.start, end}}) }
 				plan = upTo(largest(lead.end, min(rest.end, n-t)-1, func(end int) bool { return fits(upTo(end)) }))
+			case above.start < above.end:
+				// The plan holds every line of the block that above was taken off:
+				// that block was not split, or its rest fits. The lines of above
+				// are added from the last, the one next to the matched line. All
+				// of them that the head does not show are measured apart: the
+				// first of those can touch the head, and a plan without a marker
+				// there can be the smaller one. Short of that, the line before the
+				// added ones is always omitted, and one line less never grows the
+				// output.
+				first := max(above.start, h)
+				from := func(start int) []span { return combine(plan, []span{{start, above.end}}) }
+				if !fits(from(first)) {
+					first = above.end - largest(0, above.end-first-1, func(lines int) bool { return fits(from(above.end - lines)) })
+				}
+				if first < above.end {
+					plan = from(first)
+				}
 			}
 			return render(plan)
 		}

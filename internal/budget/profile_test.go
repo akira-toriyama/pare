@@ -2,7 +2,10 @@ package budget
 
 import (
 	"fmt"
+	"math/rand"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -137,6 +140,346 @@ func TestPare_BlockExtentKeepsIndentedBodyAboveAnchor(t *testing.T) {
 	out := string(res.Output)
 	if !strings.Contains(out, "beta_test.go:42: got 3, want 4") {
 		t.Fatalf("detail above the anchor should be kept by upward block extent:\n%s", out)
+	}
+}
+
+// testProfile is the options of `pare --profile test`.
+func testProfile(tb testing.TB) Options {
+	tb.Helper()
+	opts := Defaults()
+	opts.Matchers, opts.Extent = testMatchers(tb), ExtentBlock
+	return opts
+}
+
+// testRun is the output of a test run in which before tests pass, TestX fails and
+// after tests pass. TestX logs body lines. `go test -v` prints them above its
+// `--- FAIL` line, which bodyAbove selects, and `go test` prints them below. under
+// is the lines right below the `--- FAIL` line, where `go test -v` prints the
+// verdicts of the subtests.
+func testRun(before, body, after int, bodyAbove bool, under ...string) []byte {
+	var b strings.Builder
+	passes := func(name string, count int) {
+		for i := 1; i <= count; i++ {
+			fmt.Fprintf(&b, "=== RUN   Test%s%d\n--- PASS: Test%s%d (0.00s)\nok line %d\n", name, i, name, i, i)
+		}
+	}
+	logged := func() {
+		for i := 1; i <= body; i++ {
+			fmt.Fprintf(&b, "    x_test.go:%d: got something unexpected in line %d\n", i, i)
+		}
+	}
+	passes("P", before)
+	b.WriteString("=== RUN   TestX\n")
+	if bodyAbove {
+		logged()
+	}
+	b.WriteString("--- FAIL: TestX (0.01s)\n")
+	for _, ln := range under {
+		b.WriteString(ln + "\n")
+	}
+	if !bodyAbove {
+		logged()
+	}
+	passes("Q", after)
+	b.WriteString("FAIL\nFAIL\texample.com/x\t0.5s\n")
+	return []byte(b.String())
+}
+
+// keptAt tells for each line of lines whether out holds it. The count in each marker
+// gives the place of the lines after it, so the log can hold equal lines. No line of
+// the log is long enough to be cut.
+func keptAt(t *testing.T, lines []string, out []byte) []bool {
+	t.Helper()
+	kept := make([]bool, len(lines))
+	i := 0
+	for _, ln := range strings.Split(strings.TrimSuffix(string(out), "\n"), "\n") {
+		if lineMarkerRe.MatchString(ln) {
+			k, err := strconv.Atoi(strings.Fields(ln)[1])
+			if err != nil {
+				t.Fatalf("marker without a count: %q", ln)
+			}
+			i += k
+			continue
+		}
+		if i >= len(lines) || lines[i] != ln {
+			t.Fatalf("line %d of the log is not where the markers put it: %q", i+1, ln)
+		}
+		kept[i] = true
+		i++
+	}
+	if i != len(lines) {
+		t.Fatalf("the output and its markers stand for %d lines, and the log has %d", i, len(lines))
+	}
+	return kept
+}
+
+// keptSpans is the plan that out is the rendering of: the runs of lines that keptAt
+// finds in it.
+func keptSpans(t *testing.T, lines []string, out []byte) []span {
+	t.Helper()
+	var spans []span
+	for i, k := range keptAt(t, lines, out) {
+		if k {
+			spans = append(spans, span{i, i + 1})
+		}
+	}
+	return mergeSpans(spans)
+}
+
+// keptNumbers names the lines of in that are in out, as ranges of their numbers from
+// 1: "1-15 767-902 1490-1504".
+func keptNumbers(t *testing.T, in, out []byte) string {
+	t.Helper()
+	lines, _ := splitLines(in)
+	var nums []int
+	for _, sp := range keptSpans(t, lines, out) {
+		nums = append(nums, through(sp.start+1, sp.end)...)
+	}
+	return ranges(nums)
+}
+
+func TestPare_HoldsALongBlockFromItsMatchedLine(t *testing.T) {
+	// In each log, the failed test logs more lines than fit beside the floor, so its
+	// block is not held whole. `go test -v` prints these lines above the `--- FAIL`
+	// line. They are taken off the block, and head and tail give up lines only for
+	// what starts with that line. Of the lines taken off, the last ones fill the room
+	// that is left. In the first four logs, TestX runs after 200 tests of 3 lines
+	// each, so line 601 is its `=== RUN` line.
+	subtests := make([]string, 400)
+	for i := range subtests {
+		subtests[i] = fmt.Sprintf("    --- FAIL: TestX/%d (0.00s)", i+1)
+	}
+	for name, tc := range map[string]struct {
+		in   []byte
+		want string
+	}{
+		// Lines 602 to 901 are logged, and line 902 is the `--- FAIL` line.
+		"300 lines above the matched line": {testRun(200, 300, 200, true), "1-15 767-902 1490-1504"},
+		// For comparison, `go test` without -v: line 602 is the `--- FAIL` line, the
+		// block starts with it, and it is split as a run of error lines is.
+		"300 lines below the matched line": {testRun(200, 300, 200, false), "1-15 602-741 1490-1504"},
+		// The verdicts of two subtests are below the matched line. What starts with
+		// the matched line fits beside the floor, so it is held whole.
+		"subtests below the matched line": {
+			testRun(200, 300, 200, true, subtests[:2]...), "1-15 768-904 1492-1506",
+		},
+		// What starts with the matched line is too long as well: 401 lines. It is split,
+		// and then none of the lines above it is kept.
+		"more subtests than fit": {testRun(200, 300, 200, true, subtests...), "1-15 902-1142 1890-1904"},
+		// The head shows the first lines that TestX logged. They are not held: they
+		// are far from the matched line, which is line 302.
+		"the head shows the first lines of the block": {testRun(0, 300, 200, true), "1-15 176-302 890-904"},
+		// The tail shows the matched line, which is line 902 of 904. Head and tail give
+		// up no line, and the lines above the tail fill the room.
+		"the tail shows the matched line": {testRun(200, 300, 0, true), "1-15 762-904"},
+	} {
+		opts := testProfile(t)
+		res := Pare(tc.in, opts)
+		if got := keptNumbers(t, tc.in, res.Output); got != tc.want {
+			t.Errorf("%s: kept the lines %s, want %s", name, got, tc.want)
+		}
+		assertInvariants(t, tc.in, opts, res)
+	}
+}
+
+func TestPare_KeepsEveryLineAboveTheMatchedLineIfTheBlockFitsBelowTheHead(t *testing.T) {
+	// TestX logs 10 lines, and its block starts right below a head of 4 lines. With
+	// the floor of 3 lines, a marker stands for the one line between them, and the
+	// marker is longer than that line. The budget is the size of the output with the
+	// head of 4 lines and the whole block, so the block does not fit beside the floor.
+	// The lines above its `--- FAIL` line are taken off, and all of them are kept
+	// after all. The block of TestY is there so that the blocks do not all fit.
+	var b strings.Builder
+	b.WriteString("=== RUN   TestA\n--- PASS: TestA (0.00s)\nok line\n")
+	failing := func(name string, body int) {
+		fmt.Fprintf(&b, "=== RUN   Test%s\n", name)
+		for i := 1; i <= body; i++ {
+			fmt.Fprintf(&b, "    %s_test.go:%d: got %d\n", name, i, i)
+		}
+		fmt.Fprintf(&b, "--- FAIL: Test%s (0.00s)\n", name)
+	}
+	passing := func(name string) {
+		for i := 1; i <= 50; i++ {
+			fmt.Fprintf(&b, "=== RUN   Test%s%d\n--- PASS: Test%s%d (0.00s)\n", name, i, name, i)
+		}
+	}
+	failing("X", 10)
+	passing("P")
+	failing("Y", 40)
+	passing("Q")
+	b.WriteString("FAIL\nFAIL\texample.com/x\t0.5s\n")
+	in := []byte(b.String())
+
+	lines, trailingNL := splitLines(in)
+	n := len(lines)
+	lay := newLayout(lines, trailingNL, "")
+	block := []span{{4, 15}}
+	opts := testProfile(t)
+	opts.Head, opts.Tail = 4, 3
+	opts.BudgetBytes = lay.size(combine(baseSpans(4, 3, n), block))
+	if lay.size(combine(baseSpans(3, 3, n), block)) <= opts.BudgetBytes {
+		t.Fatal("the block fits beside the floor: the log no longer reaches the rule")
+	}
+	res := Pare(in, opts)
+	if got := keptNumbers(t, in, res.Output); got != "1-15 257-259" {
+		t.Fatalf("kept the lines %s, want 1-15 257-259", got)
+	}
+	assertInvariants(t, in, opts, res)
+}
+
+// randomTestRun is the output of a run of 5 to maxTests tests, of which 1 to 3 fail. A
+// failed test logs 1 to maxBody lines, and a test that passes logs up to 2. bodyAbove
+// puts these lines above the verdict of the test, as `go test -v` does, and not below
+// it. One failed test in four has the verdicts of 1 to 3 subtests right below its
+// own. No line is long enough to be cut.
+func randomTestRun(r *rand.Rand, maxTests, maxBody int, bodyAbove bool) []byte {
+	failed := make([]bool, 5+r.Intn(maxTests-4))
+	for range 1 + r.Intn(3) {
+		failed[r.Intn(len(failed))] = true
+	}
+	var b strings.Builder
+	line := 0
+	for i, f := range failed {
+		verdict, body, subtests := "PASS", r.Intn(3), 0
+		if f {
+			verdict, body = "FAIL", 1+r.Intn(maxBody)
+			if r.Intn(4) == 0 {
+				subtests = 1 + r.Intn(3)
+			}
+		}
+		logged := func() {
+			for range body {
+				line++
+				fmt.Fprintf(&b, "    x_test.go:%d: got %s\n", line, strings.Repeat("y", r.Intn(60)))
+			}
+		}
+		fmt.Fprintf(&b, "=== RUN   Test%04d\n", i+1)
+		if bodyAbove {
+			logged()
+		}
+		fmt.Fprintf(&b, "--- %s: Test%04d (0.00s)\n", verdict, i+1)
+		for j := range subtests {
+			fmt.Fprintf(&b, "    --- FAIL: Test%04d/%d (0.00s)\n", i+1, j+1)
+		}
+		if !bodyAbove {
+			logged()
+		}
+	}
+	b.WriteString("FAIL\nFAIL\texample.com/x\t0.500s\n")
+	return []byte(b.String())
+}
+
+func TestPare_TestProfileKeepsAFailLineOfEveryRun(t *testing.T) {
+	// What the reader of a test log needs first is the name of a test that failed.
+	// Over random runs in which a failed test logs up to 150 lines, cut with the
+	// flags of `pare --profile test`: every output has the `--- FAIL` line of a test,
+	// wherever the runner prints the logged lines.
+	for _, bodyAbove := range []bool{true, false} {
+		r := rand.New(rand.NewSource(10))
+		cut := 0
+		for range 60 {
+			in := randomTestRun(r, 120, 150, bodyAbove)
+			opts := testProfile(t)
+			res := Pare(in, opts)
+			assertInvariants(t, in, opts, res)
+			if !res.Truncated {
+				continue
+			}
+			cut++
+			if !strings.Contains("\n"+string(res.Output), "\n--- FAIL: ") {
+				t.Fatalf("no `--- FAIL` line is kept (logged lines above it: %v):\n%s", bodyAbove, res.Output)
+			}
+		}
+		if cut < 40 {
+			t.Fatalf("only %d logs were cut (logged lines above the verdict: %v): the generator no longer reaches the rule", cut, bodyAbove)
+		}
+	}
+}
+
+func TestPare_KeepsTheFirstBlockFromItsMatchedLineIfThatFitsBesideTheFloor(t *testing.T) {
+	// The rule for a block that starts above its matched line, over random test runs
+	// as `go test -v` prints them: take head and tail at the first size that fits the
+	// budget alone, and the first error block they do not show whole. When that block
+	// is too long for the room beside the floor, and its first line that the head does
+	// not show is above its first matched line, the block from that matched line on is
+	// in the output, with the blocks before it, whenever these fit beside the floor.
+	// Of the lines above the matched line, the output has the last ones and no earlier
+	// one, and it has no room for one more of them.
+	// The matcher is the two anchors of TestPattern that these runs have: matching
+	// with the whole pattern takes most of the time of this test.
+	r := rand.New(rand.NewSource(9))
+	re := regexp.MustCompile(`^\s*--- FAIL:|^FAIL\b`)
+	checked, filled := 0, 0
+	for iter := 0; iter < 800; iter++ {
+		in := randomTestRun(r, 60, 40, true)
+		opts := Options{
+			BudgetBytes: 200 + r.Intn(3000), Head: r.Intn(20), Tail: r.Intn(20), Context: r.Intn(3),
+			Matchers: []*regexp.Regexp{re}, Extent: ExtentBlock,
+		}
+		res := Pare(in, opts)
+		if len(in) <= opts.BudgetBytes {
+			continue
+		}
+		assertInvariants(t, in, opts, res)
+
+		lines, trailingNL := splitLines(in)
+		n := len(lines)
+		lay := newLayout(lines, trailingNL, "")
+		var idx []int
+		for i, ln := range lines {
+			if re.MatchString(ln) {
+				idx = append(idx, i)
+			}
+		}
+		blocks := expandBlocks(coreSpans(lines, idx, ExtentBlock), 0, n)
+		h, tl, ok := firstFit(lay, n, opts)
+		first := slices.IndexFunc(blocks, func(blk span) bool { return blk.end > h && blk.start < n-tl })
+		if !ok || first < 0 {
+			continue
+		}
+		floor := baseSpans(min(opts.Head, FloorLines), min(opts.Tail, FloorLines), n)
+		blk := blocks[first]
+		at, _ := slices.BinarySearch(idx, blk.start)
+		match, above := idx[at], max(blk.start, h)
+		held := combine(blocks[:first], []span{{match, blk.end}})
+		if match <= above || lay.size(combine(floor, blocks[:first+1])) <= opts.BudgetBytes || lay.size(combine(floor, held)) > opts.BudgetBytes {
+			continue
+		}
+		checked++
+		plan := keptSpans(t, lines, res.Output)
+		fail := func(format string, args ...any) {
+			t.Helper()
+			t.Fatalf(format+" (budget %d, head %d, tail %d):\n%s", append(args, opts.BudgetBytes, opts.Head, opts.Tail, res.Output)...)
+		}
+		for _, sp := range held {
+			for i := sp.start; i < sp.end; i++ {
+				if !covers(plan, i) {
+					fail("line %d of %v fits beside the floor and is not kept", i, held)
+				}
+			}
+		}
+		// last is the last of the lines above the matched line that is not kept.
+		last := match - 1
+		for last >= above && covers(plan, last) {
+			last--
+		}
+		for i := above; i < last; i++ {
+			if covers(plan, i) {
+				fail("line %d above the matched line %d is kept without line %d", i, match, last)
+			}
+		}
+		if last < above {
+			continue
+		}
+		if last < match-1 {
+			filled++
+		}
+		if lay.size(combine(plan, []span{{last, last + 1}})) <= opts.BudgetBytes {
+			fail("line %d above the matched line %d is not kept, and the budget has room for it", last, match)
+		}
+	}
+	if checked < 200 || filled < 100 {
+		t.Fatalf("%d logs had a block to check, and %d of them kept lines above the matched line: the generator no longer reaches the rule", checked, filled)
 	}
 }
 

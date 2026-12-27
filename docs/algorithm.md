@@ -39,7 +39,7 @@ deterministic, no I/O — so it is unit-tested directly.
    1. **Context** — reduce the context radius from `Context` down to `0`.
    2. **Drop error blocks from the back** — discard the newest (highest-line)
       blocks first, keeping the oldest. One block is not discarded at this step
-      when it, or the start of it, fits beside the floor of the next step:
+      when it fits beside the floor of the next step, whole or cut down:
       [the error block that head and tail make room for](#the-error-block-that-head-and-tail-make-room-for).
    3. **Shrink head/tail toward the floor** — as a last resort, reduce head and
       tail down to a floor of 3 lines each, or to what the caller asked for if
@@ -104,7 +104,23 @@ and a head and tail that fill the budget alone would lose it the same way.
   oldest blocks first.
 - **It is kept at context 0, and whole if it fits beside the floor** together with the
   blocks before it.
-- **A block too long for that is split.** Head and tail give up lines for its lines
+- **A block too long for that first loses the lines above its matched line.** With
+  `ExtentBlock`, a block can start above its first matched line: `go test -v` prints
+  what a failed test logged above its `--- FAIL` line. If the first line of the block
+  that head and tail do not show is above the matched line, the lines above the
+  matched line are taken off the block. What is left starts with the matched line and
+  takes the place of the block: it is kept whole if it fits beside the floor, and
+  split as below if not. Head and tail give up no line for the lines that were taken
+  off. Those lines are kept from the last one on, which is the one next to the matched
+  line, as far as the budget has room. None of them is kept unless every line from
+  the matched line on is kept. Measured on 2026-12-27 with `--profile test`, on a log
+  of 1,504 lines in which a failed test logged 300 lines above its `--- FAIL` line:
+  the output holds the 15 lines of the head, the last 135 of the 300 lines, the
+  `--- FAIL` line and the 15 lines of the tail. Splitting such a block from its first
+  line on, like any other block, was rejected. Commit 672dc00 split it that way, and
+  on the same log its output holds the first 139 of the 300 lines and no `--- FAIL`
+  line, so it does not name the test that failed.
+- **A block still too long is split.** Head and tail give up lines for its lines
   up to the first one that they do not show, if these fit beside the floor together
   with the blocks before it. They give up no line for the lines after that one: those
   are kept from the first on, as far as the budget has room. Measured on 2026-12-27
@@ -148,7 +164,11 @@ and a head and tail that fill the budget alone would lose it the same way.
 logs measured above. Over random logs,
 `TestPare_KeepsTheFirstBlockHeadAndTailDoNotShowIfItFitsBesideTheFloor`,
 `TestPare_KeepsTheStartOfTheFirstBlockThatDoesNotFitBesideTheFloor` and
-`TestPare_TheTailGivesUpAnErrorLineOnlyWithTheHeadAtItsFloor` pin them.
+`TestPare_TheTailGivesUpAnErrorLineOnlyWithTheHeadAtItsFloor` pin them. The rule for
+the lines above a matched line is pinned in `internal/budget/profile_test.go`: on fixed
+logs by `TestPare_HoldsALongBlockFromItsMatchedLine`, and over random test logs by
+`TestPare_KeepsTheFirstBlockFromItsMatchedLineIfThatFitsBesideTheFloor` and
+`TestPare_TestProfileKeepsAFailLineOfEveryRun`.
 
 The head gives up its lines also when that makes no room for the error line of the
 tail, and no test pins this cost. A line between two error lines that stay leaves a
@@ -175,7 +195,10 @@ is identical. `test` changes two things:
   anchor matches, pare keeps the contiguous indented body around it (the
   `Error Trace` / `expected` / `actual` / got-want detail a runner prints),
   whether it sits below the header (`go test`) or above it (`go test -v`). The
-  passing tests still collapse into `[... N lines omitted ...]`.
+  passing tests still collapse into `[... N lines omitted ...]`. When the block
+  that head and tail make room for is too long for the budget, pare keeps its header
+  and the lines next to the header:
+  [the error block that head and tail make room for](#the-error-block-that-head-and-tail-make-room-for).
 
 Everything else is unchanged: pare still only **selects** lines and cuts long ones
 (it never summarizes, counts, or emits JSON), still honors `--budget-bytes` /
