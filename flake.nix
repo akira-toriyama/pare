@@ -50,7 +50,7 @@
         };
 
         devShells.default = pkgs.mkShell {
-          packages = [ pkgs.go pkgs.golangci-lint pkgs.goreleaser ];
+          packages = [ pkgs.go pkgs.golangci-lint pkgs.goreleaser pkgs.govulncheck ];
         };
       });
 }
