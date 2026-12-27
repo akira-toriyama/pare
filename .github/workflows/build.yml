@@ -68,11 +68,19 @@ jobs:
       # algorithm's invariants (identity-when-fits, line-subset) on both the
       # generic and the `test`-profile path. One invocation per target:
       # `go test -fuzz` refuses a pattern that matches more than one fuzz test.
-      - name: fuzz budget core (30s per target)
+      #
+      # By default go shrinks each input that reaches new code for up to 60s. The
+      # workers all find the same one first, so all of them stop fuzzing to shrink
+      # it. 1x ends the shrinking after one run. The price is that a failing input
+      # stays as long as it was found.
+      #
+      # The bound is a number of runs because the go 1.25 of go.mod can fail a green
+      # -fuzztime 30s with "context deadline exceeded" (go.dev/issue/75804).
+      - name: fuzz budget core (500,000 runs per target)
         if: runner.os == 'Linux'
         run: |
-          go test -run '^$' -fuzz '^FuzzPare$' -fuzztime 30s ./internal/budget/
-          go test -run '^$' -fuzz '^FuzzPareBlockExtent$' -fuzztime 30s ./internal/budget/
+          go test -run '^$' -fuzz '^FuzzPare$' -fuzztime 500000x -fuzzminimizetime 1x ./internal/budget/
+          go test -run '^$' -fuzz '^FuzzPareBlockExtent$' -fuzztime 500000x -fuzzminimizetime 1x ./internal/budget/
 
       - name: smoke test
         run: |
