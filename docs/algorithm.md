@@ -128,14 +128,55 @@ and a head and tail that fill the budget alone would lose it the same way.
   the 137 lines after it and no `--- FAIL` line.
 - **A block still too long is split.** Head and tail give up lines for its lines
   up to the first one that they do not show, if these fit beside the floor together
-  with the blocks before it. They give up no line for the lines after that one: those
-  are kept from the first on, as far as the budget has room. Measured on 2026-12-27
-  with the default flags, on 400 lines of 5 KB of which lines 200 and 201 are error
-  lines: the output holds 3 lines of the head, line 200 and 3 lines of the tail. On
-  800 lines of 80 bytes of which lines 301 to 500 are error lines, it holds the 15
-  lines of the head, lines 301 to 370 and the 15 lines of the tail. If the lines up
-  to the first one that head and tail do not show do not fit beside the floor, head
-  and tail give up no line, and step 5.2 discards the block like any other.
+  with the blocks before it. They give up no line for the lines after that one, the
+  rest of the block: the rest is kept as far as the budget has room. When every line
+  of it matches, as in a run of error lines, that is from its first line on. Measured
+  on 2026-12-27 with the default flags, on 400 lines of 5 KB of which lines 200 and
+  201 are error lines: the output holds 3 lines of the head, line 200 and 3 lines of
+  the tail. On 800 lines of 80 bytes of which lines 301 to 500 are error lines, it
+  holds the 15 lines of the head, lines 301 to 370 and the 15 lines of the tail. If
+  the lines up to the first one that head and tail do not show do not fit beside the
+  floor, head and tail give up no line, and step 5.2 discards the block like any
+  other.
+- **Of the rest of a split block, the matched lines come first.** With `ExtentBlock`,
+  a line can match far below the header of its block. `go test -v` prints the
+  verdicts of the subtests below the `--- FAIL` line of their test, indented, so the
+  block of that line holds all of them, and the `--- FAIL` line of a failed subtest
+  comes after the `--- PASS` lines of the subtests that ran before it. The matched
+  lines of the rest are kept from the first on, as far as the budget has room. The
+  other lines of the rest are then kept from the first on, as far as room is left.
+  Measured on 2026-12-27 with `--profile test`, on a log of 1,605 lines in which a
+  test has 400 subtests and subtest 250 fails: the output holds the 15 lines of the
+  head, the `--- FAIL` line of the test, the verdicts of the subtests 1 to 203, the
+  `--- FAIL` line of subtest 250 and the 15 lines of the tail. Commit be2dca2 kept the
+  rest from its first line on: on that log its output holds the verdicts of the
+  subtests 1 to 204, and not that of subtest 250.
+- **Matched lines that are near each other are kept with the lines between them.** Two
+  matched lines of the rest are near when the lines between them have no more bytes
+  than one line can have, which is 1/8 of the budget ([Long lines](#long-lines)). So
+  a marker between two matched lines of a block stands for more than 1/8 of the
+  budget, and a block in which many lines match is not cut into single lines. Two
+  narrower rules were rejected for what they do to such a block: keeping every matched
+  line alone, and keeping the lines between two matched lines only when they are no
+  more than twice `Context` lines. Commit 820f6ce of pull request 93 has the second
+  rule, and with `--context 0` it follows the first. Measured on 2026-12-27 with
+  `--profile test`, on logs of 1,504 lines in which a failed test logs 300 lines below
+  its `--- FAIL` line. With every fifth of the 300 lines matching and `--context 0`,
+  the output of that commit holds the 60 matched lines and 50 markers that stand for 4
+  lines each. With every sixth line matching and the default flags, it holds the 50
+  matched lines and 38 markers that stand for 5 lines each. With the rule above, the
+  outputs for the two logs hold the first 134 and 135 lines of the block, and no
+  marker inside it. With every 25th line matching, the 24 lines between two matched
+  lines have 1,272 bytes or more: the output holds the first 127 lines of the block,
+  and the 7 matched lines after those with a marker before each.
+- **A long run of near matched lines is cut like a run of error lines.** Its lines
+  are kept from the first on, so the matched lines at its end are the ones that are
+  lost. Measured on 2026-12-27 with `--profile test`, on a log of 1,670 lines in which
+  a test has 400 subtests and every sixth fails: the verdicts of the failed subtests
+  are 5 lines apart, and the output holds the verdicts of the subtests 1 to 204, with
+  34 of the 66 `--- FAIL` lines among them. Commit be2dca2 holds the same lines. Commit
+  820f6ce, with the rule of twice `Context` lines, holds all 66 in an output of 251
+  lines, of which 47 are markers.
 - **A split block gets less room than a whole one.** Keeping every line of it that
   fits beside the floor was rejected for the reason given for later blocks below: a
   log with a long run of error lines would lose head and tail down to the floor. So a
@@ -174,7 +215,12 @@ logs measured above. Over random logs,
 the lines above a header is pinned in `internal/budget/profile_test.go`: on fixed
 logs by `TestPare_HoldsALongBlockFromItsHeader`, and over random test logs by
 `TestPare_KeepsTheFirstBlockFromItsHeaderIfThatFitsBesideTheFloor` and
-`TestPare_TestProfileKeepsAFailLineOfEveryRun`.
+`TestPare_TestProfileKeepsAFailLineOfEveryRun`. The rules for the matched lines of a
+split block are pinned there too: on the logs measured above by
+`TestPare_KeepsTheMatchedLinesOfASplitBlock` and
+`TestPare_KeepsNearMatchedLinesOfASplitBlockWithTheLinesBetweenThem`, and over random
+test runs with subtests by
+`TestPare_KeepsTheMatchedLinesOfASplitBlockBeforeItsOtherLines`.
 
 The head gives up its lines also when that makes no room for the error line of the
 tail, and no test pins this cost. A line between two error lines that stay leaves a
@@ -202,8 +248,9 @@ is identical. `test` changes two things:
   `Error Trace` / `expected` / `actual` / got-want detail a runner prints),
   whether it sits below the header (`go test`) or above it (`go test -v`). The
   passing tests still collapse into `[... N lines omitted ...]`. When the block
-  that head and tail make room for is too long for the budget, pare keeps its header
-  and the lines next to the header:
+  that head and tail make room for is too long for the budget, pare keeps its header,
+  the lines next to the header, and the lines further down that match, such as the
+  `--- FAIL` lines of subtests:
   [the error block that head and tail make room for](#the-error-block-that-head-and-tail-make-room-for).
 
 Everything else is unchanged: pare still only **selects** lines and cuts long ones

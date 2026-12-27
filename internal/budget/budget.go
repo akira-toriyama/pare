@@ -275,13 +275,14 @@ func Pare(input []byte, opts Options) Result {
 				// far below the header of its block: `go test -v` prints the
 				// verdict of a failed subtest below the verdicts of the subtests
 				// that ran before it. Two matched lines are added with the lines
-				// between them when those are no more than the context of both.
-				// The lines of these runs are added from the first.
+				// between them when those are no longer than one line may be, so
+				// a marker between two of them stands for more than that share of
+				// the budget. The lines of these runs are added from the first.
 				// All of them are measured apart: the last one can touch the tail,
 				// and a plan without a marker there can be the smaller one. Short
 				// of that, the line after the added ones is always omitted, and
 				// one line less never grows the output.
-				runs := matchedRuns(matchIdx, lead.start, limit, 2*maxCtx)
+				runs := lay.matchedRuns(matchIdx, lead.start, limit, lineLimit(opts.BudgetBytes, opts.TeePath))
 				matched := func(end int) []span { return combine(plan, below(runs, end)) }
 				end := limit
 				if !fits(matched(end)) {
@@ -381,14 +382,14 @@ func largest(lo, hi int, ok func(int) bool) int {
 }
 
 // matchedRuns is the lines of matchIdx in [from, to), as sorted spans. Two of them
-// with no more than bridge lines between them are in one span, together with those
-// lines.
-func matchedRuns(matchIdx []int, from, to, bridge int) []span {
+// are in one span, together with the lines between them, when those lines have no
+// more than bridge bytes.
+func (l layout) matchedRuns(matchIdx []int, from, to, bridge int) []span {
 	var runs []span
 	i, _ := slices.BinarySearch(matchIdx, from)
 	for ; i < len(matchIdx) && matchIdx[i] < to; i++ {
 		m := matchIdx[i]
-		if last := len(runs) - 1; last >= 0 && m-runs[last].end <= bridge {
+		if last := len(runs) - 1; last >= 0 && l.pre[m]-l.pre[runs[last].end] <= bridge {
 			runs[last].end = m + 1
 		} else {
 			runs = append(runs, span{m, m + 1})

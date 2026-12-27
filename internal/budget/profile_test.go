@@ -560,7 +560,8 @@ func TestPare_KeepsTheMatchedLinesOfASplitBlock(t *testing.T) {
 	// their 400 verdicts, which is more than fits. The block is split, and of its
 	// lines after the `--- FAIL` line of TestX, the verdicts of the failed subtests
 	// come first: they match too. The verdicts from the first on fill the room that
-	// is left.
+	// is left. A verdict has 36 bytes, and with the default budget a line can have
+	// 1024.
 	for name, tc := range map[string]struct {
 		in   []byte
 		want string
@@ -569,14 +570,23 @@ func TestPare_KeepsTheMatchedLinesOfASplitBlock(t *testing.T) {
 		// subtest 250.
 		"one failed subtest": {subtestRun(400, 250), "1-15 803-1006 1053 1591-1605"},
 		// A log has one line more for each failed subtest after the first: the line
-		// that the subtest logged. The verdict of subtest 3 is kept with the 2
-		// verdicts above it, so it uses none of the room for a marker.
+		// that the subtest logged. 28 verdicts are between those of the subtests 250
+		// and 279. They have 1008 bytes, so they are kept with the two.
+		"two failed subtests with 1008 bytes between them": {subtestRun(400, 250, 279), "1-15 804-978 1054-1083 1592-1606"},
+		// 29 verdicts have 1044 bytes, and a marker stands for them.
+		"two failed subtests with 1044 bytes between them": {subtestRun(400, 250, 280), "1-15 804-1005 1054 1084 1592-1606"},
+		// The verdict of subtest 3 is kept with the 2 verdicts above it, so it uses
+		// none of the room for a marker.
 		"a failed subtest next to the header": {subtestRun(400, 3, 250), "1-15 804-1007 1054 1592-1606"},
 		// The verdicts of the 13 failed subtests are 29 lines apart. The first 6 are
 		// among the verdicts from the first on, and the other 7 have a marker each.
 		"a failed subtest in every 30": {
 			subtestRun(400, every(30, 400)...), "1-15 815-1007 1025 1055 1085 1115 1145 1175 1205 1603-1617",
 		},
+		// The verdicts of the 66 failed subtests are 5 lines apart, so all of them are
+		// one run with the lines between them. The run is cut where the room ends,
+		// and the verdicts of 32 failed subtests are not kept.
+		"a failed subtest in every 6": {subtestRun(400, every(6, 400)...), "1-15 868-1072 1656-1670"},
 		// The line that subtest 400 logged is line 802, right above the `--- FAIL`
 		// line of TestX. It is taken off the block and not kept.
 		"the last subtest fails": {subtestRun(400, 400), "1-15 803-1006 1203 1591-1605"},
@@ -587,6 +597,189 @@ func TestPare_KeepsTheMatchedLinesOfASplitBlock(t *testing.T) {
 			t.Errorf("%s: kept the lines %s, want %s", name, got, tc.want)
 		}
 		assertInvariants(t, tc.in, opts, res)
+	}
+}
+
+func TestPare_KeepsNearMatchedLinesOfASplitBlockWithTheLinesBetweenThem(t *testing.T) {
+	// TestX logs 300 lines of 51 to 68 bytes below its `--- FAIL` line, which is line
+	// 602, and its block is split. In each log some of the logged lines match too.
+	// With the default budget a line can have 1024 bytes. Where the lines between
+	// two matched lines have no more than that, they are kept with the two, and no
+	// marker comes between them: the output holds the block from its first line on,
+	// as it does when no logged line matches.
+	everyNth := func(k int) []byte {
+		in := testRun(200, 300, 200, false)
+		for _, nth := range every(k, 300) {
+			in = matching(in, nth)
+		}
+		return in
+	}
+	for name, tc := range map[string]struct {
+		in   []byte
+		want string
+	}{
+		"no logged line matches":          {testRun(200, 300, 200, false), "1-15 602-741 1490-1504"},
+		"every fifth logged line matches": {everyNth(5), "1-15 602-735 1490-1504"},
+		"every sixth logged line matches": {everyNth(6), "1-15 602-736 1490-1504"},
+		// The 24 lines between two matched lines have 1,272 bytes or more, so a
+		// marker stands for them. The matched lines are line 627 and every 25th
+		// after it.
+		"every 25th logged line matches": {everyNth(25), "1-15 602-728 752 777 802 827 852 877 902 1490-1504"},
+	} {
+		opts := testProfile(t)
+		res := Pare(tc.in, opts)
+		if got := keptNumbers(t, tc.in, res.Output); got != tc.want {
+			t.Errorf("%s: kept the lines %s, want %s", name, got, tc.want)
+		}
+		assertInvariants(t, tc.in, opts, res)
+	}
+}
+
+// randomSubtestRun is the output of `go test -v` for a run of 5 to 40 tests that pass,
+// apart from one with 10 to 300 subtests. A subtest fails with the probability
+// 1/oneIn, and at least one fails. A test that passes logs up to 2 lines, and a
+// subtest logs none. The verdicts of the subtests are below the `--- FAIL` line of
+// their test, indented, and have 28 to 68 bytes. No line is long enough to be cut.
+func randomSubtestRun(r *rand.Rand, oneIn int) []byte {
+	tests := 5 + r.Intn(36)
+	parent := r.Intn(tests)
+	var b strings.Builder
+	for i := range tests {
+		fmt.Fprintf(&b, "=== RUN   Test%04d\n", i+1)
+		if i != parent {
+			for range r.Intn(3) {
+				fmt.Fprintf(&b, "    x_test.go:%d: got %s\n", i+1, strings.Repeat("y", r.Intn(60)))
+			}
+			fmt.Fprintf(&b, "--- PASS: Test%04d (0.00s)\n", i+1)
+			continue
+		}
+		verdicts := make([]string, 10+r.Intn(291))
+		failed := r.Intn(len(verdicts))
+		for j := range verdicts {
+			name := fmt.Sprintf("Test%04d/%03d%s", i+1, j+1, strings.Repeat("y", r.Intn(41)))
+			fmt.Fprintf(&b, "=== RUN   %s\n", name)
+			verdict := "PASS"
+			if j == failed || r.Intn(oneIn) == 0 {
+				verdict = "FAIL"
+			}
+			verdicts[j] = fmt.Sprintf("    --- %s: %s (0.00s)\n", verdict, name)
+		}
+		fmt.Fprintf(&b, "--- FAIL: Test%04d (0.00s)\n%s", i+1, strings.Join(verdicts, ""))
+	}
+	b.WriteString("FAIL\nFAIL\texample.com/x\t0.500s\n")
+	return []byte(b.String())
+}
+
+func TestPare_KeepsTheMatchedLinesOfASplitBlockBeforeItsOtherLines(t *testing.T) {
+	// The rule for the rest of a block that is split, over random test runs as
+	// `go test -v` prints them, in which one test has subtests: take head and tail at
+	// the first size that fits the budget alone, and the first error block they do
+	// not show whole. That is the block of the test with subtests, which starts with
+	// its `--- FAIL` line and holds the verdicts of the subtests. When it is too long
+	// for the room beside the floor and is split, its lines after the lead are kept in
+	// this order. First the runs: the matched lines, and the lines between two of
+	// them when those are no longer than one line may be. A line of a run is kept
+	// only with the lines of the runs before it, and the output without its other
+	// lines of the rest has no room for the first line of a run that is not kept.
+	// Then the other lines: one is kept only with every line of the rest before it,
+	// and the output has no room for the first line that is not kept. The lines are
+	// looked at up to the tail of the first fit.
+	r := rand.New(rand.NewSource(12))
+	re := regexp.MustCompile(`^\s*--- FAIL:|^FAIL\b`)
+	checked, apart, lost, reached := 0, 0, 0, 0
+	for iter := 0; iter < 1000; iter++ {
+		in := randomSubtestRun(r, []int{3, 12, 50}[iter%3])
+		opts := Options{
+			BudgetBytes: 300 + r.Intn(4000), Head: r.Intn(20), Tail: r.Intn(20), Context: r.Intn(3),
+			Matchers: []*regexp.Regexp{re}, Extent: ExtentBlock,
+		}
+		res := Pare(in, opts)
+		if len(in) <= opts.BudgetBytes {
+			continue
+		}
+		assertInvariants(t, in, opts, res)
+
+		lines, trailingNL := splitLines(in)
+		n := len(lines)
+		lay := newLayout(lines, trailingNL, "")
+		var idx []int
+		for i, ln := range lines {
+			if re.MatchString(ln) {
+				idx = append(idx, i)
+			}
+		}
+		blocks := expandBlocks(coreSpans(lines, idx, ExtentBlock), 0, n)
+		h, tl, ok := firstFit(lay, n, opts)
+		first := slices.IndexFunc(blocks, func(blk span) bool { return blk.end > h && blk.start < n-tl })
+		if !ok || first < 0 {
+			continue
+		}
+		floor := baseSpans(min(opts.Head, FloorLines), min(opts.Tail, FloorLines), n)
+		blk := blocks[first]
+		lead := span{blk.start, max(blk.start, h) + 1}
+		if lay.size(combine(floor, blocks[:first+1])) <= opts.BudgetBytes || lay.size(combine(floor, blocks[:first], []span{lead})) > opts.BudgetBytes {
+			continue
+		}
+		checked++
+		limit := min(blk.end, n-tl)
+		runs := lay.matchedRuns(idx, lead.start, limit, lineLimit(opts.BudgetBytes, ""))
+		kept := keptAt(t, lines, res.Output)
+		fail := func(format string, args ...any) {
+			t.Helper()
+			t.Fatalf(format+" (budget %d, head %d, tail %d, block %v, runs %v):\n%s",
+				append(args, opts.BudgetBytes, opts.Head, opts.Tail, blk, runs, res.Output)...)
+		}
+		// run and other are the first line of a run, and the first line of the rest,
+		// that is not kept.
+		run, other, isApart, isReached := -1, -1, false, false
+		for i := lead.end; i < limit; i++ {
+			inRun := covers(runs, i)
+			switch {
+			case !kept[i] && inRun && run < 0:
+				run = i
+			case kept[i] && inRun && run >= 0:
+				fail("line %d of a run is kept without line %d of one", i, run)
+			case kept[i] && !inRun && other >= 0:
+				fail("line %d is kept without line %d before it", i, other)
+			}
+			if !kept[i] && other < 0 {
+				other = i
+			}
+			isApart = isApart || (kept[i] && !kept[i-1])
+			isReached = isReached || (kept[i] && inRun && other < 0 && !covers(runs, i-1) && i > lead.end)
+		}
+		if isApart {
+			apart++
+		}
+		if isReached {
+			reached++
+		}
+		if other < 0 {
+			continue
+		}
+		plan := keptSpans(t, lines, res.Output)
+		if lay.size(combine(plan, []span{{other, other + 1}})) <= opts.BudgetBytes {
+			fail("line %d is not kept, and the budget has room for it", other)
+		}
+		if run <= other {
+			continue
+		}
+		lost++
+		var matched []span
+		for _, sp := range plan {
+			for i := sp.start; i < sp.end; i++ {
+				if i < lead.end || i >= other || covers(runs, i) {
+					matched = append(matched, span{i, i + 1})
+				}
+			}
+		}
+		if lay.size(combine(matched, []span{{run, run + 1}})) <= opts.BudgetBytes {
+			fail("line %d of a run is not kept, and without the other lines of the rest the budget has room for it", run)
+		}
+	}
+	if checked < 300 || apart < 200 || lost < 100 || reached < 50 {
+		t.Fatalf("%d logs had a block to split, %d of them kept a run after a marker, %d lost a line of a run with room for other lines, and in %d the other lines reached a run: the generator no longer reaches the rule",
+			checked, apart, lost, reached)
 	}
 }
 
