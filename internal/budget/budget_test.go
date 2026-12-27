@@ -1048,3 +1048,45 @@ func TestPare_ALineLessOfASplitBlockNeverGrowsOutput(t *testing.T) {
 		t.Fatalf("only %d pairs compared: the generator no longer reaches the rule", compared)
 	}
 }
+
+func TestPare_ALineOfHeadOrTailFreesAtMostItsBytes(t *testing.T) {
+	// The bound that lets Pare skip measuring while head and tail give up lines:
+	// with any blocks kept, one line less of the head or of the tail makes the
+	// output smaller by at most the bytes of that line and its newline.
+	r := rand.New(rand.NewSource(8))
+	compared := 0
+	for iter := 0; iter < 2000; iter++ {
+		lines, trailingNL := splitLines(randomInput(r, 2+r.Intn(80)))
+		n := len(lines)
+		tee := ""
+		if r.Intn(2) == 0 {
+			tee = "/tmp/full.log"
+		}
+		lay := newLayout(lines, trailingNL, tee)
+		var spans []span
+		for i := r.Intn(4); i > 0; i-- {
+			s := r.Intn(n)
+			spans = append(spans, span{s, s + 1 + r.Intn(n-s)})
+		}
+		blocks := mergeSpans(spans)
+		size := func(h, tl int) int { return lay.size(combine(baseSpans(h, tl, n), blocks)) }
+		for i := 0; i < 20; i++ {
+			h, tl := r.Intn(n+1), r.Intn(n+1)
+			if h > 0 {
+				compared++
+				if freed := size(h, tl) - size(h-1, tl); freed > len(lines[h-1])+1 {
+					t.Fatalf("line %d of the head freed %d bytes\nhead=%d tail=%d blocks=%v lines=%q", h-1, freed, h, tl, blocks, lines)
+				}
+			}
+			if tl > 0 {
+				compared++
+				if freed := size(h, tl) - size(h, tl-1); freed > len(lines[n-tl])+1 {
+					t.Fatalf("line %d of the tail freed %d bytes\nhead=%d tail=%d blocks=%v lines=%q", n-tl, freed, h, tl, blocks, lines)
+				}
+			}
+		}
+	}
+	if compared < 10000 {
+		t.Fatalf("only %d pairs compared: the generator no longer reaches the rule", compared)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"cmp"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -166,6 +167,13 @@ func Pare(input []byte, opts Options) Result {
 	// show then. split says that the last of them is the start of a block that was
 	// too long to hold whole, and that blocks0[held] is the rest of that block.
 	held, split := -1, false
+	// shortA and shortB put off the measurements that cannot fit. A measurement sets
+	// shortA to the least by which a plan of Phase A is over the budget, and shortB
+	// to the bytes by which the held blocks of Phase B are over it. Each line that
+	// head/tail give up then takes off the most that it can have freed. While one of
+	// the two is above 0, its plans cannot fit and are not measured: a measurement
+	// reads every block, and the loop runs once per line of head/tail.
+	shortA, shortB := 0, 0
 	h, t := h0, t0
 	for {
 		base := baseSpans(h, t, n)
@@ -179,11 +187,15 @@ func Pare(input []byte, opts Options) Result {
 		// line of head/tail: without the check, --head 5000 --tail 5000 took over
 		// 11 seconds on a log of 40,000 lines, half of them error lines.
 		tailStart := max(h, n-t)
-		if lay.pre[h]+lay.pre[n]-lay.pre[tailStart]+coreBytes[tailStart]-coreBytes[h] <= opts.BudgetBytes {
+		if shortA <= 0 && lay.pre[h]+lay.pre[n]-lay.pre[tailStart]+coreBytes[tailStart]-coreBytes[h] <= opts.BudgetBytes {
+			shortA = math.MaxInt
 			for c := maxCtx; c >= 0; c-- {
-				if plan := combine(base, expandBlocks(cores, c, n)); fits(plan) {
+				plan := combine(base, expandBlocks(cores, c, n))
+				over := lay.size(plan) - opts.BudgetBytes
+				if over <= 0 {
 					return render(plan)
 				}
+				shortA = min(shortA, over)
 			}
 		}
 
@@ -217,7 +229,10 @@ func Pare(input []byte, opts Options) Result {
 				}
 			}
 		}
-		if held >= 0 && fitsK(held) {
+		if held >= 0 && shortB <= 0 {
+			shortB = lay.size(combine(base, blocks0[:held])) - opts.BudgetBytes
+		}
+		if held >= 0 && shortB <= 0 {
 			k := largest(held, len(blocks0), fitsK)
 			plan := combine(base, blocks0[:k])
 			if split && k == held {
@@ -242,7 +257,13 @@ func Pare(input []byte, opts Options) Result {
 		// line that the tail gives up next is lost if it is in a block that is not
 		// held: Phase B keeps a later block only if it fits with every block
 		// before it.
-		h, t = shrinkOne(h, t, floorH, floorT, held > 0 && covers(blocks0[held:], n-t))
+		h1, t1 := shrinkOne(h, t, floorH, floorT, held > 0 && covers(blocks0[held:], n-t))
+		// The line that is given up takes at most its bytes and its newline off
+		// the output, whatever blocks the plan holds: its place goes to the marker
+		// beside it, or to a new one.
+		freed := lay.pre[h] - lay.pre[h1] + lay.pre[n-t1] - lay.pre[n-t] + 1
+		shortA, shortB = shortA-freed, shortB-freed
+		h, t = h1, t1
 	}
 }
 
