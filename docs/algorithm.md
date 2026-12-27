@@ -150,6 +150,14 @@ logs measured above. Over random logs,
 `TestPare_KeepsTheStartOfTheFirstBlockThatDoesNotFitBesideTheFloor` and
 `TestPare_TheTailGivesUpAnErrorLineOnlyWithTheHeadAtItsFloor` pin them.
 
+The head gives up its lines also when that makes no room for the error line of the
+tail, and no test pins this cost. A line between two error lines that stay leaves a
+marker in its place. Measured on 2026-12-27 with the default flags, on 61 lines of 406
+bytes of which lines 31 and 48 are error lines, and in which lines 1 to 15 alternate
+between a line of 7 bytes and an error line of 300 bytes: head and tail first fit at 14
+lines each, so the tail starts with line 48. The output holds lines 1 to 4, the error
+lines 6 to 14 with a marker before each, line 31 and the last 13 lines, without line 48.
+
 ## Profiles
 
 A profile preselects the matcher and the `Extent`. The only one today is
