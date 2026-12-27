@@ -14,7 +14,7 @@ import (
 func TestKinds_GenerateTheSameLogsOnEveryRun(t *testing.T) {
 	// Two people compare the same numbers only if their logs are the same bytes. A
 	// change to the logs is allowed, and makes the table in docs/algorithm.md stale.
-	const want = "176d48fdfc182baaf805782b85ad80c2d04d3679731c7d7ac93a7397137e26f2"
+	const want = "a7eb7440e2b6559d0878047c491403f838cbcd6a7b06d1ed976c7c0e446b2265"
 	h := sha256.New()
 	for _, k := range kinds {
 		r := rand.New(rand.NewSource(seed))
@@ -30,8 +30,9 @@ func TestKinds_GenerateTheSameLogsOnEveryRun(t *testing.T) {
 
 func TestKinds_MarkTheLinesTheMatcherHits(t *testing.T) {
 	// A line that is marked and does not match would count as an error line that no
-	// version of pare can keep. The summary of a test run matches and is not marked:
-	// it does not say which test failed.
+	// version of pare can keep. Two kinds of line match and are not marked, because
+	// they do not say which test failed: the summary of a test run, and a logged line
+	// with a diagnostic.
 	for _, k := range kinds {
 		p, ok := budget.LookupProfile(k.profile)
 		if !ok {
@@ -46,7 +47,8 @@ func TestKinds_MarkTheLinesTheMatcherHits(t *testing.T) {
 				if l.isError[i] {
 					marked++
 				}
-				if summary := k.profile == "test" && strings.HasPrefix(ln, "FAIL"); !summary && re.MatchString(ln) != l.isError[i] {
+				unmarked := k.profile == "test" && (strings.HasPrefix(ln, "FAIL") || strings.Contains(ln, diagnostic))
+				if want := l.isError[i] || unmarked; re.MatchString(ln) != want || (l.isError[i] && unmarked) {
 					t.Fatalf("%s: isError is %v for %q", k.name, l.isError[i], ln)
 				}
 			}
@@ -66,10 +68,11 @@ func TestTally_Count(t *testing.T) {
 		want                 tally
 	}{
 		{"neither version cuts the log", whole, whole, tally{}},
-		{"same output", "a\n[... 5 lines omitted ...]\n", "a\n[... 5 lines omitted ...]\n", tally{cut: 1, noneOld: 1, noneNew: 1}},
-		{"an error line more", "a\n[... 4 lines omitted ...]\na\n", "a\nE1\n[... 3 lines omitted ...]\na\n", tally{cut: 1, differ: 1, noneOld: 1, more: 1}},
-		{"an error line for another", "[... 1 line omitted ...]\nE1\n[... 4 lines omitted ...]\n", "[... 3 lines omitted ...]\nE2[... 5 bytes omitted ...]\n[... 2 lines omitted ...]\n", tally{cut: 1, differ: 1}},
-		{"an error line less", whole, "a\nE1\na\n[... 1 line omitted ...]\na\na\n", tally{cut: 1, differ: 1, fewer: 1, onlyLost: 1}},
+		{"same output", "a\n[... 5 lines omitted ...]\n", "a\n[... 5 lines omitted ...]\n", tally{cut: 1, noneOld: 1, noneNew: 1, someOld: 1, someNew: 1}},
+		{"an error line more", "a\n[... 4 lines omitted ...]\na\n", "a\nE1\n[... 3 lines omitted ...]\na\n", tally{cut: 1, differ: 1, noneOld: 1, someOld: 1, someNew: 1, more: 1}},
+		{"an error line for another", "[... 1 line omitted ...]\nE1\n[... 4 lines omitted ...]\n", "[... 3 lines omitted ...]\nE2[... 5 bytes omitted ...]\n[... 2 lines omitted ...]\n", tally{cut: 1, differ: 1, someOld: 1, someNew: 1}},
+		{"every error line for one", "a\nE1\n[... 4 lines omitted ...]\n", "a\nE1\na\nE2 long\n[... 2 lines omitted ...]\n", tally{cut: 1, differ: 1, someOld: 1, more: 1}},
+		{"an error line less", whole, "a\nE1\na\n[... 1 line omitted ...]\na\na\n", tally{cut: 1, differ: 1, someNew: 1, fewer: 1, onlyLost: 1}},
 		{"another line less", whole, "a\nE1\na\nE2 long\na\n[... 1 line omitted ...]\n", tally{cut: 1, differ: 1, onlyLost: 1}},
 		{"the same lines, one cut shorter", "a\nE1\na\nE2 l[... 3 bytes omitted ...]\na\na\n", "a\nE1\na\nE2[... 5 bytes omitted ...]\na\na\n", tally{cut: 1, differ: 1}},
 	} {

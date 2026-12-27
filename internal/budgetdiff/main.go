@@ -82,12 +82,12 @@ func compare(w io.Writer, commits [2]string) error {
 	}
 
 	fmt.Fprintf(w, "%s → %s, %d logs of each kind\n\n", names[0], names[1], logsPerKind)
-	fmt.Fprintln(w, "| Log | Cut | Differ | No error line | More error lines | Fewer error lines | Only lines lost |")
-	fmt.Fprintln(w, "|---|---|---|---|---|---|---|")
+	fmt.Fprintln(w, "| Log | Cut | Differ | No error line | Not every error line | More error lines | Fewer error lines | Only lines lost |")
+	fmt.Fprintln(w, "|---|---|---|---|---|---|---|---|")
 	for i, k := range kinds {
 		t := tallies[i]
-		fmt.Fprintf(w, "| %s | %d | %d | %d → %d | %d | %d | %d |\n",
-			k.name, t.cut, t.differ, t.noneOld, t.noneNew, t.more, t.fewer, t.onlyLost)
+		fmt.Fprintf(w, "| %s | %d | %d | %d → %d | %d → %d | %d | %d | %d |\n",
+			k.name, t.cut, t.differ, t.noneOld, t.noneNew, t.someOld, t.someNew, t.more, t.fewer, t.onlyLost)
 	}
 	return nil
 }
@@ -134,6 +134,7 @@ type tally struct {
 	cut              int // logs that at least one of the two versions cuts
 	differ           int // of those: the two outputs differ
 	noneOld, noneNew int // no error line is in the output
+	someOld, someNew int // at least one error line is not in the output
 	more, fewer      int // the new output holds more, or fewer, error lines
 	onlyLost         int // the new output holds some of the old output's lines and no other
 }
@@ -189,8 +190,11 @@ func (t *tally) count(l logText, oldOut, newOut string) error {
 	if oldOut != newOut {
 		t.differ++
 	}
-	oldErrors, newErrors, lost, gained := 0, 0, 0, 0
+	marked, oldErrors, newErrors, lost, gained := 0, 0, 0, 0, 0
 	for i := range l.lines {
+		if l.isError[i] {
+			marked++
+		}
 		if l.isError[i] && oldKept[i] {
 			oldErrors++
 		}
@@ -209,6 +213,12 @@ func (t *tally) count(l logText, oldOut, newOut string) error {
 	}
 	if newErrors == 0 {
 		t.noneNew++
+	}
+	if oldErrors < marked {
+		t.someOld++
+	}
+	if newErrors < marked {
+		t.someNew++
 	}
 	if newErrors > oldErrors {
 		t.more++

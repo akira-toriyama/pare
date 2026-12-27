@@ -7,7 +7,8 @@ import (
 )
 
 // logText is a generated log. isError marks the lines whose loss the comparison
-// counts: the error lines, and in a test log the `--- FAIL` lines.
+// counts: the error lines, and in a test log the `--- FAIL` lines of the tests and
+// of the subtests.
 type logText struct {
 	lines   []string
 	isError []bool
@@ -39,8 +40,10 @@ var kinds = []kind{
 		return between(r, 20, 200)
 	})},
 	{"lines of 3,000 to 6,000 bytes", "", plainLog(5, 40, 8, 3, evenly(3000, 6000))},
-	{"`--profile test`, body above `--- FAIL`", "test", testLog(true)},
-	{"`--profile test`, body below `--- FAIL`", "test", testLog(false)},
+	{"`--profile test`, body above `--- FAIL`", "test", testLog(true, 0)},
+	{"`--profile test`, body below `--- FAIL`", "test", testLog(false, 0)},
+	{"`--profile test`, body above `--- FAIL`, one line in five of it matches", "test", testLog(true, 5)},
+	{"`--profile test`, a test with 20 to 600 subtests", "test", subtestLog},
 }
 
 // plainLog generates logs of minLines to maxLines lines, in which 1 to maxRuns runs of
@@ -67,10 +70,16 @@ func plainLog(minLines, maxLines, maxRuns, maxRun int, length func(*rand.Rand) i
 	}
 }
 
+// diagnostic is what a logged line holds when it matches the test profile without
+// being a `--- FAIL` line: the place of a compiler message.
+const diagnostic = "main.go:3:5: "
+
 // testLog generates the output of a run of 20 to 400 tests of which 1 to 3 fail. The
 // body of a failed test has 1 to 150 lines. `go test -v` prints it above the
-// `--- FAIL` line, and `go test` without -v prints it below.
-func testLog(bodyAbove bool) func(*rand.Rand) logText {
+// `--- FAIL` line, and `go test` without -v prints it below. With matchOneIn above 0,
+// one line in matchOneIn of such a body holds a diagnostic. That line is not marked:
+// it does not name the test that failed.
+func testLog(bodyAbove bool, matchOneIn int) func(*rand.Rand) logText {
 	return func(r *rand.Rand) logText {
 		failed := make([]bool, between(r, 20, 400))
 		for range between(r, 1, 3) {
@@ -84,7 +93,11 @@ func testLog(bodyAbove bool) func(*rand.Rand) logText {
 			}
 			addBody := func() {
 				for range body {
-					l.add(false, pad(r, fmt.Sprintf("    x_test.go:%d: got ", len(l.lines)+1), between(r, 40, 133)))
+					said := ""
+					if f && matchOneIn > 0 && r.Intn(matchOneIn) == 0 {
+						said = diagnostic
+					}
+					l.add(false, logged(r, &l, said))
 				}
 			}
 			l.add(false, fmt.Sprintf("=== RUN   Test%05d", i+1))
@@ -100,6 +113,57 @@ func testLog(bodyAbove bool) func(*rand.Rand) logText {
 		l.add(false, "FAIL\texample.com/x\t0.500s")
 		return l
 	}
+}
+
+// subtestLog generates the output of `go test -v` for a run of 20 to 400 tests that
+// pass, apart from one that has 20 to 600 subtests of which 1 to 3 fail. go test
+// prints the verdicts of the subtests below the `--- FAIL` line of their test, and
+// indents them. What a failed subtest logged, 1 to 3 lines, is above that line, under
+// the `=== RUN` line of the subtest.
+func subtestLog(r *rand.Rand) logText {
+	tests := between(r, 20, 400)
+	parent := r.Intn(tests)
+	var l logText
+	for i := range tests {
+		name := fmt.Sprintf("Test%05d", i+1)
+		l.add(false, "=== RUN   "+name)
+		if i != parent {
+			for range between(r, 0, 2) {
+				l.add(false, logged(r, &l, ""))
+			}
+			l.add(false, "--- PASS: "+name+" (0.00s)")
+			continue
+		}
+		failed := make([]bool, between(r, 20, 600))
+		for range between(r, 1, 3) {
+			failed[r.Intn(len(failed))] = true
+		}
+		for j, f := range failed {
+			l.add(false, fmt.Sprintf("=== RUN   %s/case_%d", name, j+1))
+			if f {
+				for range between(r, 1, 3) {
+					l.add(false, logged(r, &l, ""))
+				}
+			}
+		}
+		l.add(true, "--- FAIL: "+name+" (0.00s)")
+		for j, f := range failed {
+			verdict := "PASS"
+			if f {
+				verdict = "FAIL"
+			}
+			l.add(f, fmt.Sprintf("    --- %s: %s/case_%d (0.00s)", verdict, name, j+1))
+		}
+	}
+	l.add(false, "FAIL")
+	l.add(false, "FAIL\texample.com/x\t0.500s")
+	return l
+}
+
+// logged is a line of 40 to 133 bytes that a test logged, as the next line of l. said
+// goes before its text.
+func logged(r *rand.Rand, l *logText, said string) string {
+	return pad(r, fmt.Sprintf("    x_test.go:%d: %sgot ", len(l.lines)+1, said), between(r, 40, 133))
 }
 
 func evenly(lo, hi int) func(*rand.Rand) int {
