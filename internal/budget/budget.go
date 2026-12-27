@@ -94,7 +94,10 @@ type span struct{ start, end int }
 // the floor, head/tail give up lines to keep them. The last of them is the first
 // error block that head/tail do not show when they fit the budget alone: the error
 // a blind `| tail` loses, and a head and tail that fill the budget would lose it
-// the same way. docs/algorithm.md has the alternative that was rejected.
+// the same way. A block too long to fit there is split: head/tail give up lines
+// for its lines up to the first one they do not show, and its next lines are kept
+// only where room is left. docs/algorithm.md has the alternatives that were
+// rejected.
 //
 // Candidate plans are measured with layout.size and only the chosen one is
 // rendered: rendering every one took 38 seconds on a log of 40,000 lines.
@@ -159,8 +162,9 @@ func Pare(input []byte, opts Options) Result {
 
 	// held is the number of leading blocks that Phase B does not discard. It is
 	// unknown until head/tail fit alone, because heldBack reads which blocks they
-	// show then.
-	held := -1
+	// show then. split says that the last of them is the start of a block that was
+	// too long to hold whole, and that blocks0[held] is the rest of that block.
+	held, split := -1, false
 	h, t := h0, t0
 	for {
 		base := baseSpans(h, t, n)
@@ -186,28 +190,46 @@ func Pare(input []byte, opts Options) Result {
 		// down to the held ones. With none held, k == 0 is head/tail alone.
 		// Dropping the last block never grows the output unless the plan with it
 		// was the whole input (which does not fit), so fits is monotone in k and
-		// the largest fitting k is found by bisection.
+		// the largest fitting k is found by bisection. The rest of a split block is
+		// the exception: it touches the block before it, so dropping it can open a
+		// gap whose marker is longer than its lines. The bisection never steps
+		// below it, because it starts at held, which fits.
 		fitsK := func(k int) bool { return fits(combine(base, blocks0[:k])) }
 		if held < 0 && fitsK(0) {
 			// Blocks are held back only if they fit beside the floor. Then the
 			// loop returns a plan with them at the floor or before it, so no line
 			// of head/tail is given up for a block that is dropped after all.
 			held = heldBack(blocks0, base)
-			if !fits(combine(baseSpans(floorH, floorT, n), blocks0[:held])) {
-				held = 0
+			floor := baseSpans(floorH, floorT, n)
+			if held > 0 && !fits(combine(floor, blocks0[:held])) {
+				// The block that base does not show is too long. What is held of
+				// it ends with its first line that base does not show: before
+				// that line are the lines of it that the head shows. lead is
+				// never the whole block, which was just measured not to fit.
+				b := blocks0[held-1]
+				lead := span{b.start, max(b.start, h) + 1}
+				if fits(combine(floor, blocks0[:held-1], []span{lead})) {
+					blocks0 = slices.Concat(blocks0[:held-1], []span{lead, {lead.end, b.end}}, blocks0[held:])
+					split = true
+				} else {
+					held = 0
+				}
 			}
 		}
 		if held >= 0 && fitsK(held) {
-			lo, hi := held, len(blocks0)
-			for lo < hi {
-				mid := (lo + hi + 1) / 2
-				if fitsK(mid) {
-					lo = mid
-				} else {
-					hi = mid - 1
-				}
+			k := largest(held, len(blocks0), fitsK)
+			plan := combine(base, blocks0[:k])
+			if split && k == held {
+				// The rest of the split block does not fit whole, so it starts
+				// before the tail. Its lines are added from the first, and never
+				// the last one before the tail: with that one the block is whole.
+				// So the line after the added ones is always omitted, and one
+				// line less never grows the output.
+				lead, rest := blocks0[held-1], blocks0[held]
+				upTo := func(end int) []span { return combine(plan, []span{{lead.start, end}}) }
+				plan = upTo(largest(lead.end, min(rest.end, n-t)-1, func(end int) bool { return fits(upTo(end)) }))
 			}
-			return render(combine(base, blocks0[:lo]))
+			return render(plan)
 		}
 
 		// With blocks held back, Phase B has returned by the floor. So head/tail
@@ -227,6 +249,20 @@ func shrinkOne(h, t, floorH, floorT int) (int, int) {
 		return h - 1, t
 	}
 	return h, t - 1
+}
+
+// largest is the largest k in [lo, hi] for which ok holds. ok(lo) must hold, and ok
+// must not hold again above a k for which it does not.
+func largest(lo, hi int, ok func(int) bool) int {
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if ok(mid) {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return lo
 }
 
 // heldBack is the number of blocks, counted from the first, that Pare keeps while it

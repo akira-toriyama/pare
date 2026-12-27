@@ -39,7 +39,7 @@ deterministic, no I/O — so it is unit-tested directly.
    1. **Context** — reduce the context radius from `Context` down to `0`.
    2. **Drop error blocks from the back** — discard the newest (highest-line)
       blocks first, keeping the oldest. One block is not discarded at this step
-      when it fits beside the floor of the next step:
+      when it, or the start of it, fits beside the floor of the next step:
       [the error block that head and tail make room for](#the-error-block-that-head-and-tail-make-room-for).
    3. **Shrink head/tail toward the floor** — as a last resort, reduce head and
       tail down to a floor of 3 lines each, or to what the caller asked for if
@@ -102,10 +102,25 @@ and a head and tail that fill the budget alone would lose it the same way.
   lines fit, an error line 12 lines from the end is that block.
 - **The blocks before it are kept with it.** They lie in the head, and pare keeps the
   oldest blocks first.
-- **It is kept at context 0, and only if it fits beside the floor** together with the
-  blocks before it. If it does not, head and tail give up no line for it, and step 5.2
-  discards it like any other block. A block is never split, so a run of adjacent
-  matching lines that is too long for the room beside the floor is dropped whole.
+- **It is kept at context 0, and whole if it fits beside the floor** together with the
+  blocks before it.
+- **A block too long for that is split.** Head and tail give up lines for its lines
+  up to the first one that they do not show, if these fit beside the floor together
+  with the blocks before it. They give up no line for the lines after that one: those
+  are kept from the first on, as far as the budget has room. Measured on 2026-12-27
+  with the default flags, on 400 lines of 5 KB of which lines 200 and 201 are error
+  lines: the output holds 3 lines of the head, line 200 and 3 lines of the tail. On
+  800 lines of 80 bytes of which lines 301 to 500 are error lines, it holds the 15
+  lines of the head, lines 301 to 370 and the 15 lines of the tail. If the lines up
+  to the first one that head and tail do not show do not fit beside the floor, head
+  and tail give up no line, and step 5.2 discards the block like any other.
+- **A split block gets less room than a whole one.** Keeping every line of it that
+  fits beside the floor was rejected for the reason given for later blocks below: a
+  log with a long run of error lines would lose head and tail down to the floor. So a
+  run that is one line too long keeps fewer lines than a run that fits. Measured on
+  2026-12-27 with the default flags, on 61 lines of 406 bytes: a run of 13 error
+  lines is kept whole between 3 lines of the head and 3 of the tail, and a run of 14
+  keeps its first line between 9 lines of the head and 9 of the tail.
 - **No later block is kept this way.** Keeping as many blocks as fit beside the floor
   was rejected: every log with many errors would lose head and tail down to the
   floor, for errors that often follow from the first.
@@ -117,9 +132,12 @@ and a head and tail that fill the budget alone would lose it the same way.
   of the head, line 31 and 9 lines of the tail, and not line 52.
 
 `TestPare_HeadAndTailShrinkToKeepTheFirstErrorTheyDoNotShow`,
-`TestPare_HeadAndTailStayWhenTheErrorBlockCannotFit` and
-`TestPare_KeepsTheFirstBlockHeadAndTailDoNotShowIfItFitsBesideTheFloor` in
-`internal/budget/budget_test.go` pin these rules.
+`TestPare_SplitsTheErrorBlockThatDoesNotFitBesideTheFloor` and
+`TestPare_HeadAndTailStayWhenTheStartOfTheErrorBlockCannotFit` in
+`internal/budget/budget_test.go` pin these rules on fixed logs, which include the
+logs measured above. Over random logs,
+`TestPare_KeepsTheFirstBlockHeadAndTailDoNotShowIfItFitsBesideTheFloor` and
+`TestPare_KeepsTheStartOfTheFirstBlockThatDoesNotFitBesideTheFloor` pin them.
 
 ## Profiles
 
