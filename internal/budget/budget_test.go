@@ -1012,14 +1012,22 @@ func TestPare_DroppingLastBlockNeverGrowsOutput(t *testing.T) {
 }
 
 func TestPare_ALineLessOfASplitBlockNeverGrowsOutput(t *testing.T) {
-	// The monotonicity the second bisection of Phase B relies on: with the blocks
-	// before it kept, a block that keeps one line less of its start gives an output
-	// no larger. As in Pare, the block keeps its first line that the head does not
-	// show and never its last line before the tail, so the line after the kept ones
-	// is omitted. The blocks are random spans, apart from each other as merged error
-	// blocks are.
+	// What Pare relies on when it adds the rest of a split block: two bisections and,
+	// between them, a count. The blocks are random spans, apart from each other as
+	// merged error blocks are. Each one in turn is split, with the blocks before it
+	// kept: lead is its lines up to the first one that the head does not show, and
+	// random spans of its lines after that stand for the runs of matched lines. As
+	// in Pare, nothing is added from limit on, where the block ends or the tail
+	// starts.
+	//
+	// The first bisection: runs that end one line earlier give an output no larger.
+	// It never adds the last line before limit, so the line after the added ones is
+	// omitted. The second one, with the runs kept: of the lines up to a run or up to
+	// limit, one line less from the first on gives an output no larger. It never adds
+	// the last of those lines. The count: closing is the bytes by which the output
+	// grows when all the lines up to a run are added.
 	r := rand.New(rand.NewSource(4))
-	compared := 0
+	compared, closed := 0, 0
 	for iter := 0; iter < 2000; iter++ {
 		lines, trailingNL := splitLines(randomInput(r, 2+r.Intn(80)))
 		n := len(lines)
@@ -1037,20 +1045,53 @@ func TestPare_ALineLessOfASplitBlockNeverGrowsOutput(t *testing.T) {
 		}
 		blocks := mergeSpans(spans)
 		for k, blk := range blocks {
-			before := combine(base, blocks[:k])
-			for end := max(blk.start, h) + 2; end < min(blk.end, n-tl); end++ {
+			lead := span{blk.start, max(blk.start, h) + 1}
+			limit := min(blk.end, n-tl)
+			if limit <= lead.end {
+				continue
+			}
+			spans = nil
+			for i := r.Intn(4); i > 0; i-- {
+				s := lead.end + r.Intn(limit-lead.end)
+				spans = append(spans, span{s, s + 1 + r.Intn(limit-s)})
+			}
+			runs := mergeSpans(spans)
+			fail := func(what string, at, shorter, longer int) {
+				t.Helper()
+				t.Fatalf("%s at %d instead of %d grew the output %d -> %d\nbase=%v blocks=%v block=%v runs=%v lines=%q",
+					what, at-1, at, longer, shorter, base, blocks, blk, runs, lines)
+			}
+			held := combine(base, blocks[:k], []span{lead})
+			for end := lead.end + 1; end < limit; end++ {
 				compared++
-				shorter := lay.size(combine(before, []span{{blk.start, end - 1}}))
-				longer := lay.size(combine(before, []span{{blk.start, end}}))
+				shorter, longer := lay.size(combine(held, below(runs, end-1))), lay.size(combine(held, below(runs, end)))
 				if shorter > longer {
-					t.Fatalf("ending block %v at %d instead of %d grew the output %d -> %d\nbase=%v blocks=%v lines=%q",
-						blk, end-1, end, longer, shorter, base, blocks, lines)
+					fail("ending the runs", end, shorter, longer)
 				}
+			}
+			plan := combine(held, runs)
+			upTo := func(end int) int { return lay.size(combine(plan, []span{{lead.start, end}})) }
+			from := lead.end
+			for _, run := range append(runs, span{limit, limit}) {
+				for end := from + 1; end < run.start; end++ {
+					compared++
+					if shorter, longer := upTo(end-1), upTo(end); shorter > longer {
+						fail("ending the other lines", end, shorter, longer)
+					}
+				}
+				if from < run.start && run.start < limit {
+					closed++
+					if got, want := lay.closing(span{from, run.start}), upTo(run.start)-upTo(from); got != want {
+						t.Fatalf("closing(%d, %d) = %d, and the output grows by %d\nbase=%v blocks=%v block=%v runs=%v lines=%q",
+							from, run.start, got, want, base, blocks, blk, runs, lines)
+					}
+				}
+				from = max(from, run.end)
 			}
 		}
 	}
-	if compared < 10000 {
-		t.Fatalf("only %d pairs compared: the generator no longer reaches the rule", compared)
+	if compared < 10000 || closed < 500 {
+		t.Fatalf("only %d pairs compared and %d runs reached: the generator no longer reaches the rule", compared, closed)
 	}
 }
 

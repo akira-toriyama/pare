@@ -513,6 +513,83 @@ func TestPare_KeepsTheFirstBlockFromItsHeaderIfThatFitsBesideTheFloor(t *testing
 	}
 }
 
+// subtestRun is the output of `go test -v` for a run in which 200 tests pass, TestX
+// fails and 200 more tests pass. TestX has the given number of subtests, and failed
+// names the ones that fail, by their number from 1. A failed subtest logs one line,
+// which go test prints under its `=== RUN` line. The verdicts of the subtests are
+// below the `--- FAIL` line of TestX, indented.
+func subtestRun(subtests int, failed ...int) []byte {
+	var b strings.Builder
+	passes := func(name string) {
+		for i := 1; i <= 200; i++ {
+			fmt.Fprintf(&b, "=== RUN   Test%s%d\n--- PASS: Test%s%d (0.00s)\n", name, i, name, i)
+		}
+	}
+	passes("P")
+	b.WriteString("=== RUN   TestX\n")
+	for i := 1; i <= subtests; i++ {
+		fmt.Fprintf(&b, "=== RUN   TestX/case_%d\n", i)
+		if slices.Contains(failed, i) {
+			b.WriteString("    x_test.go:9: got 1, want 2\n")
+		}
+	}
+	b.WriteString("--- FAIL: TestX (0.01s)\n")
+	for i := 1; i <= subtests; i++ {
+		verdict := "PASS"
+		if slices.Contains(failed, i) {
+			verdict = "FAIL"
+		}
+		fmt.Fprintf(&b, "    --- %s: TestX/case_%d (0.00s)\n", verdict, i)
+	}
+	passes("Q")
+	b.WriteString("FAIL\nFAIL\texample.com/x\t0.5s\n")
+	return []byte(b.String())
+}
+
+// every is the multiples of k up to n.
+func every(k, n int) []int {
+	var nums []int
+	for i := k; i <= n; i += k {
+		nums = append(nums, i)
+	}
+	return nums
+}
+
+func TestPare_KeepsTheMatchedLinesOfASplitBlock(t *testing.T) {
+	// In each log, TestX has 400 subtests, and the block of its `--- FAIL` line holds
+	// their 400 verdicts, which is more than fits. The block is split, and of its
+	// lines after the `--- FAIL` line of TestX, the verdicts of the failed subtests
+	// come first: they match too. The verdicts from the first on fill the room that
+	// is left.
+	for name, tc := range map[string]struct {
+		in   []byte
+		want string
+	}{
+		// Line 803 is the `--- FAIL` line of TestX, and line 1053 that of its
+		// subtest 250.
+		"one failed subtest": {subtestRun(400, 250), "1-15 803-1006 1053 1591-1605"},
+		// A log has one line more for each failed subtest after the first: the line
+		// that the subtest logged. The verdict of subtest 3 is kept with the 2
+		// verdicts above it, so it uses none of the room for a marker.
+		"a failed subtest next to the header": {subtestRun(400, 3, 250), "1-15 804-1007 1054 1592-1606"},
+		// The verdicts of the 13 failed subtests are 29 lines apart. The first 6 are
+		// among the verdicts from the first on, and the other 7 have a marker each.
+		"a failed subtest in every 30": {
+			subtestRun(400, every(30, 400)...), "1-15 815-1007 1025 1055 1085 1115 1145 1175 1205 1603-1617",
+		},
+		// The line that subtest 400 logged is line 802, right above the `--- FAIL`
+		// line of TestX. It is taken off the block and not kept.
+		"the last subtest fails": {subtestRun(400, 400), "1-15 803-1006 1203 1591-1605"},
+	} {
+		opts := testProfile(t)
+		res := Pare(tc.in, opts)
+		if got := keptNumbers(t, tc.in, res.Output); got != tc.want {
+			t.Errorf("%s: kept the lines %s, want %s", name, got, tc.want)
+		}
+		assertInvariants(t, tc.in, opts, res)
+	}
+}
+
 func TestPare_TestProfileKeepsColoredFailures(t *testing.T) {
 	const (
 		header = "\x1b[31m--- FAIL: TestBeta (0.00s)\x1b[0m"
