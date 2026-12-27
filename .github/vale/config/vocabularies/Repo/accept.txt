@@ -1,3 +1,5 @@
 # Words this repository uses that Vale does not know, one per line.
 rtk
 untruncated
+subtest
+subtests

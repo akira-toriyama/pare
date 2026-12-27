@@ -17,7 +17,8 @@ exit code）の契約は `pare --help` である。[README.md](README.md) は、
 
 ## 慣習
 
-- **`sh scripts/check.sh` で検証する**（build / vet / `test -race` / lint / smoke）。ここが緑 ⇒ CI も緑。
+- **`sh scripts/check.sh` で検証する**（build / vet / `test -race` / lint / smoke）。見るのは Go の側だけで、Vale は
+  動かさない。Markdown を変えたら `vale .` も実行する。
 - **exit code:** `0` ok · `2` 使い方/検証 · `3` 内部/IO。エラーは **stderr** だけに出す。stdout は純粋なデータに保つ。
 - **commit:** gitmoji で書く。`<:code:>[(<scope>)]<sigil> <subject>`。release の semver を決めるのは sigil で、文法は
   この repo の `glyph.toml` である
