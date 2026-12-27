@@ -235,6 +235,48 @@ func TestExecute_ContractAndExitMapping(t *testing.T) {
 	})
 }
 
+func TestExecute_ArgumentsAreAnsweredWithThePipe(t *testing.T) {
+	// Callers take pare for a command wrapper. Any argument has to be answered
+	// with the pipe, also when the wrapped command brings flags of its own: an
+	// error about one of those, or pare's own --help or --version with exit 0,
+	// would hide that nothing ran.
+	for _, args := range [][]string{
+		{"--", "swift", "test"},
+		{"python3", "-m", "unittest"},
+		{"nix", "develop", ".#lint", "--command", "scripts/lint"},
+		{"build.log"},
+		{"--profile", "test", "swift", "test"},
+		{"go", "test", "--help"},
+		{"go", "--version"},
+		{"two\nlines"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			code, out, errb := runExecute(args, strings.NewReader("x\n"))
+			if code != codeUsage {
+				t.Errorf("exit = %d, want %d", code, codeUsage)
+			}
+			if out != "" {
+				t.Errorf("stdout must stay empty, got %q", out)
+			}
+			if !strings.HasPrefix(errb, "pare: ") || strings.Count(errb, "\n") != 1 {
+				t.Errorf("want one stderr line that starts with %q, got %q", "pare: ", errb)
+			}
+			for _, want := range []string{"some-command 2>&1 | pare", "pare < file"} {
+				if !strings.Contains(errb, want) {
+					t.Errorf("stderr %q does not name %q", errb, want)
+				}
+			}
+		})
+	}
+
+	t.Run("an unknown flag with no argument keeps its own error", func(t *testing.T) {
+		code, _, errb := runExecute([]string{"--bogus"}, strings.NewReader(""))
+		if want := "pare: unknown flag: --bogus\n"; code != codeUsage || errb != want {
+			t.Errorf("got exit %d and %q, want exit %d and %q", code, errb, codeUsage, want)
+		}
+	})
+}
+
 func TestFilter_CustomMatchReplacesDefault(t *testing.T) {
 	var b strings.Builder
 	for i := 1; i <= 200; i++ {
