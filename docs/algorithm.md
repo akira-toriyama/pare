@@ -138,26 +138,43 @@ and a head and tail that fill the budget alone would lose it the same way.
   the lines up to the first one that head and tail do not show do not fit beside the
   floor, head and tail give up no line, and step 5.2 discards the block like any
   other.
-- **Of the rest of a split block, the matched lines come first.** With `ExtentBlock`,
-  a line can match far below the header of its block. `go test -v` prints the
-  verdicts of the subtests below the `--- FAIL` line of their test, indented, so the
-  block of that line holds all of them, and the `--- FAIL` line of a failed subtest
-  comes after the `--- PASS` lines of the subtests that ran before it. The matched
-  lines of the rest are kept from the first on, as far as the budget has room. The
-  other lines of the rest are then kept from the first on, as far as room is left.
-  Measured on 2026-12-27 with `--profile test`, on a log of 1,605 lines in which a
-  test has 400 subtests and subtest 250 fails: the output holds the 15 lines of the
-  head, the `--- FAIL` line of the test, the verdicts of the subtests 1 to 203, the
-  `--- FAIL` line of subtest 250 and the 15 lines of the tail. Commit be2dca2 kept the
-  rest from its first line on: on that log its output holds the verdicts of the
-  subtests 1 to 204, and not that of subtest 250.
+- **The rest of a split block is kept in three steps.** First its lines from the first
+  on, as far as half of the room that the budget has left. Then its matched lines from
+  the first on, as far as the budget has room. Then its other lines, from the first one
+  that is not kept, as far as room is left. The second step is for a line that matches
+  far below the header of its block, which `ExtentBlock` allows. `go test -v` prints
+  the verdicts of the subtests below the `--- FAIL` line of their test, indented, so
+  the block of that line holds all of them, and the `--- FAIL` line of a failed subtest
+  comes after the `--- PASS` lines of the subtests that ran before it. Measured on
+  2026-12-27 with `--profile test`, on a log of 1,605 lines in which a test has 400
+  subtests and subtest 250 fails: the output holds the 15 lines of the head, the
+  `--- FAIL` line of the test, the verdicts of the subtests 1 to 203, the `--- FAIL`
+  line of subtest 250 and the 15 lines of the tail. Commit be2dca2 kept the rest from
+  its first line on: on that log its output holds the verdicts of the subtests 1 to
+  204, and not that of subtest 250.
+- **The first step keeps what the first failure logged.** `go test` without `-v` prints
+  what a failed test logged below its `--- FAIL` line, and nothing for a test that
+  passes. So the blocks of the failed tests touch and are one block, in which the
+  `--- FAIL` line of each test after the first is a matched line of the rest. Keeping
+  the matched lines before every other line of the rest was rejected: with more matched
+  lines than fit, the output names failed tests and holds no line that one of them
+  logged. Commit 8a64c2c of pull request 93 did that. Measured on 2026-12-27 with
+  `--profile test`, on a log of 7,842 lines in which 300 tests fail and each logs 25
+  lines: the output of 8a64c2c holds the `--- FAIL` lines of the tests 1 to 139 with a
+  marker after each, and no logged line. With the first step, the output holds the
+  first two tests whole, 18 lines of the third, and the `--- FAIL` lines of the tests 4
+  to 72 with a marker after each. The output of be2dca2 holds the first five tests
+  whole, 10 lines of the sixth, and no `--- FAIL` line after that. When the matched
+  lines fit in the room that the first step leaves, all of them are kept: with 30
+  failed tests in place of 300, the output is that of 8a64c2c, with all 30 `--- FAIL`
+  lines, the first four tests whole and 10 lines of the fifth.
 - **Matched lines that are near each other are kept with the lines between them.** Two
   matched lines of the rest are near when the lines between them have no more bytes
   than one line can have ([Long lines](#long-lines)): 1/8 of the budget, which is
   1,024 bytes with the default flags. So two matched lines of the rest have a marker
   between them in the output only when more than that is between them in the log, and
-  a block in which many lines match is not cut into single lines. Two narrower rules
-  were rejected for what they do to such a block: keeping every matched
+  a block in which many lines match near each other is not cut into single lines. Two
+  narrower rules were rejected for what they do to such a block: keeping every matched
   line alone, and keeping the lines between two matched lines only when they are no
   more than twice `Context` lines. Commit 820f6ce of pull request 93 has the second
   rule, and with `--context 0` it follows the first. Measured on 2026-12-27 with
@@ -216,9 +233,10 @@ logs measured above. Over random logs,
 the lines above a header is pinned in `internal/budget/profile_test.go`: on fixed
 logs by `TestPare_HoldsALongBlockFromItsHeader`, and over random test logs by
 `TestPare_KeepsTheFirstBlockFromItsHeaderIfThatFitsBesideTheFloor` and
-`TestPare_TestProfileKeepsAFailLineOfEveryRun`. The rules for the matched lines of a
-split block are pinned there too: on the logs measured above by
-`TestPare_KeepsTheMatchedLinesOfASplitBlock` and
+`TestPare_TestProfileKeepsAFailLineOfEveryRun`. The rules for the rest of a split
+block are pinned there too: on the logs measured above by
+`TestPare_KeepsTheMatchedLinesOfASplitBlock`,
+`TestPare_KeepsHalfTheRoomOfASplitBlockForItsFirstLines` and
 `TestPare_KeepsNearMatchedLinesOfASplitBlockWithTheLinesBetweenThem`, and over random
 test runs with subtests by
 `TestPare_KeepsTheMatchedLinesOfASplitBlockBeforeItsOtherLines`.
@@ -326,7 +344,12 @@ request 93 keeps two matched lines together by `Context` and not by their bytes.
 table against be2dca2 is the same. 820f6ce → 8a64c2c has Differ 258 in the ninth kind,
 with no output that has more or fewer error lines, and Differ 0 in the other eight:
 in these logs the two rules differ only in the lines between the `--- FAIL` lines of
-two failed subtests.
+two failed subtests. Commit 79ea32f of pull request 93 adds the first of the three
+steps, the half of the room for the first lines of the rest. 8a64c2c → 79ea32f has
+Differ 0 in all nine kinds, and be2dca2 → 79ea32f gives the table above. That step
+shows on a log with more matched lines far from each other than fit, such as the one
+of 300 failed tests measured in that section. No kind generates such a log: a log of
+the kinds with `--profile test` has at most three failed tests or subtests.
 
 Both commits must have `budget.LookupProfile`, which 329a1d7 added. A change to the logs
 in `internal/budgetdiff/logs.go` makes the table above stale, and
