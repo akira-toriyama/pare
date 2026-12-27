@@ -134,8 +134,10 @@ func FuzzPareBlockExtent(f *testing.F) {
 		"pass\npass\n--- FAIL: TestY\n\tdetail line\nFAIL\tpkg\t0.1s\n",
 		strings.Repeat("--- PASS: TestZ (0.0s)\n", 50) + "panic: boom\n\tgoroutine 1\n",
 		strings.Repeat("ok\n", 50) + "\x1b[31m--- FAIL: TestX\x1b[0m\n\x1b[2m\tbody\x1b[0m\n" + strings.Repeat("ok\n", 50),
-		// More lines above the matched line than fit beside the floor.
+		// More lines above the header than fit beside the floor.
 		strings.Repeat("ok\n", 50) + strings.Repeat("\tb\n", 20) + "--- FAIL: TestX\n" + strings.Repeat("ok\n", 50),
+		// The same, and one of those lines matches too.
+		strings.Repeat("ok\n", 50) + "\tb\n\ta.go:3:5: b\n" + strings.Repeat("\tb\n", 18) + "--- FAIL: TestX\n" + strings.Repeat("ok\n", 50),
 	} {
 		f.Add([]byte(s), 100, 3, 3, 2)
 	}

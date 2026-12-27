@@ -96,9 +96,9 @@ type span struct{ start, end int }
 // error block that head/tail do not show when they fit the budget alone: the error
 // a blind `| tail` loses, and a head and tail that fill the budget would lose it
 // the same way. A block too long to fit there is cut down in two steps. If its
-// lines that head/tail do not show start above its first matched line, the lines
-// above that line are taken off it: `go test -v` prints the body of a failed test
-// above the `--- FAIL` line. If what is left is still too long, it is split:
+// lines that head/tail do not show start above its header, the lines above the
+// header are taken off it: `go test -v` prints the body of a failed test above the
+// `--- FAIL` line. If what is left is still too long, it is split:
 // head/tail give up lines for its lines up to the first one they do not show. The
 // other lines of the block are kept only where room is left, the nearest to the
 // kept ones first. While head/tail give up lines, the head gives first when the
@@ -171,7 +171,7 @@ func Pare(input []byte, opts Options) Result {
 	// show then. split says that the last of them is the start of a block that was
 	// too long to hold whole, and that blocks0[held] is the rest of that block.
 	// above is the lines that were taken off the start of the last held block, up to
-	// its first matched line. From then on they are in no block of blocks0.
+	// its header. From then on they are in no block of blocks0.
 	held, split, above := -1, false, span{}
 	// shortA and shortB put off the measurements that cannot fit. A measurement sets
 	// shortA to the least by which a plan of Phase A is over the budget, and shortB
@@ -222,13 +222,22 @@ func Pare(input []byte, opts Options) Result {
 			floor := baseSpans(floorH, floorT, n)
 			if held > 0 && !fits(combine(floor, blocks0[:held])) {
 				// The block that base does not show is too long. With ExtentBlock
-				// it can start with lines above its first matched line m. If the
-				// first line that base does not show is one of them, a block held
-				// from its start would keep them in place of m, the line that names
-				// the failure. So they are taken off, and b starts with m.
+				// it can start with lines above its header m, the matched line
+				// that they are the body of. One of them can match too, and its
+				// core lies inside the core of the header. So the header is the
+				// last matched line whose core starts where the block starts. If
+				// the first line that base does not show is above m, a block held
+				// from its start would keep the lines above m in place of m, the
+				// line that names the failure. So they are taken off, and b starts
+				// with m.
 				before, b, body := blocks0[:held-1], blocks0[held-1], span{}
-				i, _ := slices.BinarySearch(matchIdx, b.start)
-				if m := matchIdx[i]; m > max(b.start, h) {
+				m := b.start
+				for i, _ := slices.BinarySearch(matchIdx, b.start); i < len(matchIdx) && matchIdx[i] < b.end; i++ {
+					if cores[i].start == b.start {
+						m = matchIdx[i]
+					}
+				}
+				if m > max(b.start, h) {
 					body, b = span{b.start, m}, span{m, b.end}
 				}
 				// What is held of a block that is split ends with its first line
@@ -268,7 +277,7 @@ func Pare(input []byte, opts Options) Result {
 			case above.start < above.end:
 				// The plan holds every line of the block that above was taken off:
 				// that block was not split, or its rest fits. The lines of above
-				// are added from the last, the one next to the matched line. All
+				// are added from the last, the one next to the header. All
 				// of them that the head does not show are measured apart: the
 				// first of those can touch the head, and a plan without a marker
 				// there can be the smaller one. Short of that, the line before the

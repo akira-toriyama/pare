@@ -1056,12 +1056,12 @@ func TestPare_ALineLessOfASplitBlockNeverGrowsOutput(t *testing.T) {
 
 func TestPare_ALineLessAboveAHeldBlockNeverGrowsOutput(t *testing.T) {
 	// The monotonicity the bisection over the lines above a held block relies on:
-	// with the block kept from its matched line on, and any of the other blocks, one
-	// line less of the lines above the matched line gives an output no larger. As in
+	// with the block kept from its header on, and any of the other blocks, one line
+	// less of the lines above the header gives an output no larger. As in
 	// that bisection, the first of those lines that the head does not show is never
 	// kept, so the line before the kept ones is omitted. The blocks are random spans,
 	// apart from each other as merged error blocks are, and a random line of each
-	// block, but not its first, stands for the matched line.
+	// block, but not its first, stands for the header.
 	r := rand.New(rand.NewSource(11))
 	compared := 0
 	for iter := 0; iter < 2000; iter++ {

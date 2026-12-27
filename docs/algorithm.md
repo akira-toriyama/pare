@@ -104,22 +104,28 @@ and a head and tail that fill the budget alone would lose it the same way.
   oldest blocks first.
 - **It is kept at context 0, and whole if it fits beside the floor** together with the
   blocks before it.
-- **A block too long for that first loses the lines above its matched line.** With
-  `ExtentBlock`, a block can start above its first matched line: `go test -v` prints
-  what a failed test logged above its `--- FAIL` line. If the first line of the block
-  that head and tail do not show is above the matched line, the lines above the
-  matched line are taken off the block. What is left starts with the matched line and
-  takes the place of the block: it is kept whole if it fits beside the floor, and
-  split as below if not. Head and tail give up no line for the lines that were taken
-  off. Those lines are kept from the last one on, which is the one next to the matched
-  line, as far as the budget has room. None of them is kept unless every line from
-  the matched line on is kept. Measured on 2026-12-27 with `--profile test`, on a log
-  of 1,504 lines in which a failed test logged 300 lines above its `--- FAIL` line:
-  the output holds the 15 lines of the head, the last 135 of the 300 lines, the
-  `--- FAIL` line and the 15 lines of the tail. Splitting such a block from its first
-  line on, like any other block, was rejected. Commit 672dc00 split it that way, and
-  on the same log its output holds the first 139 of the 300 lines and no `--- FAIL`
-  line, so it does not name the test that failed.
+- **A block too long for that first loses the lines above its header.** With
+  `ExtentBlock`, a block can start with lines that belong to a matched line below
+  them: `go test -v` prints what a failed test logged above its `--- FAIL` line. That
+  matched line is the header of the block. One of the lines above it can match too,
+  so the header is the last matched line whose core region starts where the block
+  starts. If the first line of the block that head and tail do not show is above the
+  header, the lines above the header are taken off the block. What is left starts
+  with the header and takes the place of the block: it is kept whole if it fits
+  beside the floor, and split as below if not. Head and tail give up no line for the
+  lines that were taken off. Those that head and tail do not show are added from the
+  last one on, which is the one next to the header, as far as the budget has room,
+  and only if every line from the header on is kept. Measured on 2026-12-27 with
+  `--profile test`, on a log of 1,504 lines in which a failed test logged 300 lines
+  above its `--- FAIL` line: the output holds the 15 lines of the head, the last 135
+  of the 300 lines, the `--- FAIL` line and the 15 lines of the tail. It holds the
+  same lines when the 20th of the 300 lines matches. Two other ways to cut such a
+  block were rejected, because their output does not name the test that failed.
+  Splitting it from its first line on, like any other block: commit 672dc00 did that,
+  and on the same log its output holds the first 139 of the 300 lines and no
+  `--- FAIL` line. Keeping it from its first matched line on: commit cfe3c8e of pull
+  request 89 did that, and with the 20th line matching, its output holds that line,
+  the 137 lines after it and no `--- FAIL` line.
 - **A block still too long is split.** Head and tail give up lines for its lines
   up to the first one that they do not show, if these fit beside the floor together
   with the blocks before it. They give up no line for the lines after that one: those
@@ -165,9 +171,9 @@ logs measured above. Over random logs,
 `TestPare_KeepsTheFirstBlockHeadAndTailDoNotShowIfItFitsBesideTheFloor`,
 `TestPare_KeepsTheStartOfTheFirstBlockThatDoesNotFitBesideTheFloor` and
 `TestPare_TheTailGivesUpAnErrorLineOnlyWithTheHeadAtItsFloor` pin them. The rule for
-the lines above a matched line is pinned in `internal/budget/profile_test.go`: on fixed
-logs by `TestPare_HoldsALongBlockFromItsMatchedLine`, and over random test logs by
-`TestPare_KeepsTheFirstBlockFromItsMatchedLineIfThatFitsBesideTheFloor` and
+the lines above a header is pinned in `internal/budget/profile_test.go`: on fixed
+logs by `TestPare_HoldsALongBlockFromItsHeader`, and over random test logs by
+`TestPare_KeepsTheFirstBlockFromItsHeaderIfThatFitsBesideTheFloor` and
 `TestPare_TestProfileKeepsAFailLineOfEveryRun`.
 
 The head gives up its lines also when that makes no room for the error line of the
