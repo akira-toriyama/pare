@@ -26,7 +26,11 @@ sh scripts/check-docs.sh
 
 if command -v golangci-lint >/dev/null 2>&1; then
   echo "→ golangci-lint"
-  golangci-lint run ./...
+  # Each worktree has its own cache. From the default cache, which all worktrees
+  # share, golangci-lint 2.12.2 (the one in `nix develop`) repeats the findings
+  # of a deleted worktree with the same code, without its //nolint comments.
+  # 2.14.0 does not.
+  GOLANGCI_LINT_CACHE="$(pwd)/tmp/golangci-lint" golangci-lint run ./...
 else
   echo "→ golangci-lint (skipped — not installed; CI runs it)"
 fi
