@@ -124,20 +124,31 @@ and a head and tail that fill the budget alone would lose it the same way.
 - **No later block is kept this way.** Keeping as many blocks as fit beside the floor
   was rejected: every log with many errors would lose head and tail down to the
   floor, for errors that often follow from the first.
-- **The tail can give up an error line that it showed at that size.** That line is a
-  later block than the one head and tail make room for, and step 5.2 keeps it only if
-  it fits together with every block before it. Measured on 2026-12-25 with the default
-  flags, on 61 lines of 406 bytes of which lines 31 and 52 are error lines: head and
-  tail first fit at 10 lines each, so the tail shows line 52. The output holds 9 lines
-  of the head, line 31 and 9 lines of the tail, and not line 52.
+- **The head gives up lines before the tail gives up an error line.** Until head and
+  tail fit the budget alone, each line comes from the side that is further above its
+  floor. After that, while the next line of the tail is in an error block that head
+  and tail do not make room for, the lines come from the head, down to its floor. If
+  the tail gave up that line, step 5.2 would keep it only if its block fits together
+  with every block before it. Measured on 2026-12-27 with the default flags, on 61
+  lines of 406 bytes of which lines 31 and 52 are error lines: head and tail first
+  fit at 10 lines each, so the tail starts with line 52. The output holds 8 lines of
+  the head, line 31 and those 10 lines of the tail.
+- **With the head at its floor, the tail gives up the error line.** Measured on
+  2026-12-27 with `--head 3`, on 61 lines of 406 bytes of which lines 31 to 33 and 47
+  are error lines: the tail starts with line 47, and the output holds 3 lines of the
+  head, lines 31 to 33 and the last 13 lines. Keeping the error lines of the tail and
+  giving up the lines between them was rejected: each line taken from between two
+  kept lines leaves a marker in its place, so a short line frees little room or none.
 
 `TestPare_HeadAndTailShrinkToKeepTheFirstErrorTheyDoNotShow`,
-`TestPare_SplitsTheErrorBlockThatDoesNotFitBesideTheFloor` and
-`TestPare_HeadAndTailStayWhenTheStartOfTheErrorBlockCannotFit` in
+`TestPare_SplitsTheErrorBlockThatDoesNotFitBesideTheFloor`,
+`TestPare_HeadAndTailStayWhenTheStartOfTheErrorBlockCannotFit` and
+`TestPare_TheHeadGivesUpLinesBeforeTheTailGivesUpAnErrorLine` in
 `internal/budget/budget_test.go` pin these rules on fixed logs, which include the
 logs measured above. Over random logs,
-`TestPare_KeepsTheFirstBlockHeadAndTailDoNotShowIfItFitsBesideTheFloor` and
-`TestPare_KeepsTheStartOfTheFirstBlockThatDoesNotFitBesideTheFloor` pin them.
+`TestPare_KeepsTheFirstBlockHeadAndTailDoNotShowIfItFitsBesideTheFloor`,
+`TestPare_KeepsTheStartOfTheFirstBlockThatDoesNotFitBesideTheFloor` and
+`TestPare_TheTailGivesUpAnErrorLineOnlyWithTheHeadAtItsFloor` pin them.
 
 ## Profiles
 

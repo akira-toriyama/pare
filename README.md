@@ -87,7 +87,8 @@ whose log it wants trimmed.
 pare cuts the middle out of very long lines, reserves head and tail, adds error
 blocks oldest-first, and — when over budget — shrinks context, then drops error
 blocks from the back, then shrinks head/tail toward a floor. The first error line
-that head and tail do not show is dropped last. The full policy, and
+that head and tail do not show is dropped last, and the head gives up lines for
+it before the tail gives up an error line. The full policy, and
 what `--profile test` selects, is in [docs/algorithm.md](docs/algorithm.md). Deliberate limits are in
 [docs/non-goals.md](docs/non-goals.md).
 

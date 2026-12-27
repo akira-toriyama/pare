@@ -96,8 +96,9 @@ type span struct{ start, end int }
 // a blind `| tail` loses, and a head and tail that fill the budget would lose it
 // the same way. A block too long to fit there is split: head/tail give up lines
 // for its lines up to the first one they do not show, and its next lines are kept
-// only where room is left. docs/algorithm.md has the alternatives that were
-// rejected.
+// only where room is left. While head/tail give up lines, the head gives first when
+// the tail would lose an error line. docs/algorithm.md has the alternatives that
+// were rejected.
 //
 // Candidate plans are measured with layout.size and only the chosen one is
 // rendered: rendering every one took 38 seconds on a log of 40,000 lines.
@@ -237,18 +238,29 @@ func Pare(input []byte, opts Options) Result {
 		if h <= floorH && t <= floorT {
 			return render(base) // possibly over budget: see FloorLines
 		}
-		h, t = shrinkOne(h, t, floorH, floorT)
+		// Blocks are held from the first fit of head/tail on. From then on, the
+		// line that the tail gives up next is lost if it is in a block that is not
+		// held: Phase B keeps a later block only if it fits with every block
+		// before it.
+		h, t = shrinkOne(h, t, floorH, floorT, held > 0 && covers(blocks0[held:], n-t))
 	}
 }
 
-// shrinkOne takes one line from the side of head/tail that is further above its
-// floor. The caller has ruled out both sides being at the floor, so that side is
-// above it.
-func shrinkOne(h, t, floorH, floorT int) (int, int) {
-	if h-floorH >= t-floorT {
+// shrinkOne takes one line from head/tail: from the side that is further above its
+// floor, or from the head while it is above its floor when keepTail is set. The
+// caller has ruled out both sides being at the floor.
+func shrinkOne(h, t, floorH, floorT int, keepTail bool) (int, int) {
+	if h > floorH && (keepTail || h-floorH >= t-floorT) {
 		return h - 1, t
 	}
 	return h, t - 1
+}
+
+// covers reports whether line i is in one of spans, which are sorted and do not
+// overlap.
+func covers(spans []span, i int) bool {
+	j, _ := slices.BinarySearchFunc(spans, i, func(s span, i int) int { return cmp.Compare(s.end-1, i) })
+	return j < len(spans) && spans[j].start <= i
 }
 
 // largest is the largest k in [lo, hi] for which ok holds. ok(lo) must hold, and ok
