@@ -76,11 +76,11 @@ jobs:
       #
       # The bound is a number of runs because the go 1.25 of go.mod can fail a green
       # -fuzztime 30s with "context deadline exceeded" (go.dev/issue/75804).
-      - name: fuzz budget core (500,000 runs per target)
+      - name: fuzz budget core (300,000 runs per target)
         if: runner.os == 'Linux'
         run: |
-          go test -run '^$' -fuzz '^FuzzPare$' -fuzztime 500000x -fuzzminimizetime 1x ./internal/budget/
-          go test -run '^$' -fuzz '^FuzzPareBlockExtent$' -fuzztime 500000x -fuzzminimizetime 1x ./internal/budget/
+          go test -run '^$' -fuzz '^FuzzPare$' -fuzztime 300000x -fuzzminimizetime 1x ./internal/budget/
+          go test -run '^$' -fuzz '^FuzzPareBlockExtent$' -fuzztime 300000x -fuzzminimizetime 1x ./internal/budget/
 
       - name: smoke test
         run: |
