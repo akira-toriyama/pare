@@ -367,20 +367,25 @@ func keptLines(t *testing.T, out []byte) string {
 		}
 		nums = append(nums, i)
 	}
-	var ranges []string
+	return ranges(nums)
+}
+
+// ranges writes ascending numbers as ranges: "1-3 200 398-400".
+func ranges(nums []int) string {
+	var out []string
 	for i := 0; i < len(nums); {
 		j := i
 		for j+1 < len(nums) && nums[j+1] == nums[j]+1 {
 			j++
 		}
 		if i == j {
-			ranges = append(ranges, strconv.Itoa(nums[i]))
+			out = append(out, strconv.Itoa(nums[i]))
 		} else {
-			ranges = append(ranges, fmt.Sprintf("%d-%d", nums[i], nums[j]))
+			out = append(out, fmt.Sprintf("%d-%d", nums[i], nums[j]))
 		}
 		i = j + 1
 	}
-	return strings.Join(ranges, " ")
+	return strings.Join(out, " ")
 }
 
 func TestPare_HeadAndTailShrinkToKeepTheFirstErrorTheyDoNotShow(t *testing.T) {
@@ -1040,6 +1045,55 @@ func TestPare_ALineLessOfASplitBlockNeverGrowsOutput(t *testing.T) {
 				if shorter > longer {
 					t.Fatalf("ending block %v at %d instead of %d grew the output %d -> %d\nbase=%v blocks=%v lines=%q",
 						blk, end-1, end, longer, shorter, base, blocks, lines)
+				}
+			}
+		}
+	}
+	if compared < 10000 {
+		t.Fatalf("only %d pairs compared: the generator no longer reaches the rule", compared)
+	}
+}
+
+func TestPare_ALineLessAboveAHeldBlockNeverGrowsOutput(t *testing.T) {
+	// The monotonicity the bisection over the lines above a held block relies on:
+	// with the block kept from its header on, and any of the other blocks, one line
+	// less of the lines above the header gives an output no larger. As in
+	// that bisection, the first of those lines that the head does not show is never
+	// kept, so the line before the kept ones is omitted. The blocks are random spans,
+	// apart from each other as merged error blocks are, and a random line of each
+	// block, but not its first, stands for the header.
+	r := rand.New(rand.NewSource(11))
+	compared := 0
+	for iter := 0; iter < 2000; iter++ {
+		lines, trailingNL := splitLines(randomInput(r, 2+r.Intn(80)))
+		n := len(lines)
+		tee := ""
+		if r.Intn(2) == 0 {
+			tee = "/tmp/full.log"
+		}
+		lay := newLayout(lines, trailingNL, tee)
+		h, tl := r.Intn(6), r.Intn(6)
+		base := baseSpans(h, tl, n)
+		var spans []span
+		for i := r.Intn(4); i > 0; i-- {
+			s := r.Intn(n)
+			spans = append(spans, span{s, s + 1 + r.Intn(n-s)})
+		}
+		blocks := mergeSpans(spans)
+		for k, blk := range blocks {
+			others := slices.Concat(blocks[:k], blocks[k+1:][:r.Intn(len(blocks)-k)])
+			if blk.end-blk.start < 2 {
+				continue
+			}
+			match := blk.start + 1 + r.Intn(blk.end-blk.start-1)
+			held := combine(base, others, []span{{match, blk.end}})
+			for start := max(blk.start, h) + 1; start < match; start++ {
+				compared++
+				shorter := lay.size(combine(held, []span{{start + 1, match + 1}}))
+				longer := lay.size(combine(held, []span{{start, match + 1}}))
+				if shorter > longer {
+					t.Fatalf("starting the lines above line %d of block %v at %d instead of %d grew the output %d -> %d\nbase=%v blocks=%v lines=%q",
+						match, blk, start+1, start, longer, shorter, base, blocks, lines)
 				}
 			}
 		}
