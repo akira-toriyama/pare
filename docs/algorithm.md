@@ -182,6 +182,48 @@ Everything else is unchanged: pare still only **selects** lines and cuts long on
 `--tee`, and still never reads the upstream exit code. An explicit `--match`
 still wins as the matcher; the profile's block behavior applies either way.
 
+## Comparing two versions
+
+`internal/budgetdiff` counts how the outputs of two commits differ, over 5,000 random
+logs of each of seven kinds:
+
+```sh
+go run ./internal/budgetdiff 937f660 21d4876
+```
+
+It builds the `internal/budget` of each commit and cuts the same logs with both. The
+flags are the defaults, with `--profile test` in the rows that name it. The logs are the
+same bytes on every run, so the same two commits give the same numbers. It takes about a
+minute on 12 cores, and prints this table (measured on 2026-12-27):
+
+937f660 → 21d4876, 5000 logs of each kind
+
+| Log | Cut | Differ | No error line | More error lines | Fewer error lines | Only lines lost |
+|---|---|---|---|---|---|---|
+| lines of 20 to 133 bytes | 4492 | 0 | 0 → 0 | 0 | 0 | 0 |
+| lines of 20 to 133 bytes, long runs of error lines | 4463 | 1866 | 956 → 0 | 1864 | 0 | 1 |
+| lines of 300 to 500 bytes | 4946 | 540 | 0 → 0 | 522 | 1 | 2 |
+| lines of 20 to 200 bytes, one in six of up to 6,000 | 4914 | 172 | 0 → 0 | 148 | 11 | 3 |
+| lines of 3,000 to 6,000 bytes | 5000 | 3014 | 769 → 0 | 1908 | 0 | 0 |
+| `--profile test`, body above `--- FAIL` | 4960 | 2114 | 1929 → 1929 | 6 | 0 | 1 |
+| `--profile test`, body below `--- FAIL` | 4960 | 2128 | 1933 → 0 | 1947 | 0 | 2 |
+
+- **Cut** counts the logs that at least one of the two commits cuts. The columns after it
+  count only those logs.
+- **Differ** counts the logs whose two outputs are not the same bytes.
+- **No error line** counts the outputs without an error line, for the old commit → for
+  the new one. Every log has at least one error line. In the rows with `--profile test`,
+  only the `--- FAIL` lines count as error lines.
+- **More error lines** and **Fewer error lines** compare the new output with the old one.
+- **Only lines lost** counts the logs whose new output lacks lines of the old one and
+  holds no line that the old one lacks.
+
+In the last four columns, a line cut in the middle counts as a line that the output holds.
+
+Both commits must have `budget.LookupProfile`, which 329a1d7 added. A change to the logs
+in `internal/budgetdiff/logs.go` makes the table above stale, and
+`TestKinds_GenerateTheSameLogsOnEveryRun` fails until its hash is updated.
+
 ## Non-goals
 
 Deduplication, summarization, structured (JSON) per-tool parsing, and

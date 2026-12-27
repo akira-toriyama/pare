@@ -12,6 +12,8 @@ exit code）の契約は `pare --help` である。[README.md](README.md) は、
   する。この package に I/O を足さない。
 - `internal/cli` — cobra の adapter: flag、stdin/stdout、exit code の契約。
 - `internal/version` — build の identity（ldflags で注入、VCS に fallback）。
+- `internal/budgetdiff` — 2 つの commit の `internal/budget` を、同じ乱数の log で比べる道具。手で打つもので、CI は
+  動かさない。使い方は docs/algorithm.md の「Comparing two versions」。
 
 ## 慣習
 
