@@ -14,7 +14,7 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/akira-toriyama/pare/internal/budget"
+	"github.com/akira-toriyama/pare/v2/internal/budget"
 )
 
 func run(args []string, stdin string) (out string, err error) {

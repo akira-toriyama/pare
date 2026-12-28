@@ -39,7 +39,7 @@ failing steps and trims them in one call.
 brew install akira-toriyama/tap/pare
 
 # Go
-go install github.com/akira-toriyama/pare/cmd/pare@latest
+go install github.com/akira-toriyama/pare/v2/cmd/pare@latest
 
 # Nix (source-built; reports version "dev")
 nix run github:akira-toriyama/pare

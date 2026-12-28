@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/akira-toriyama/pare/internal/version"
+	"github.com/akira-toriyama/pare/v2/internal/version"
 	"github.com/spf13/cobra"
 )
 

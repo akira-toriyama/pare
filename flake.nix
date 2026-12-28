@@ -33,8 +33,8 @@
           vendorHash = "sha256-7K17JaXFsjf163g5PXCb5ng2gYdotnZ2IDKk8KFjNj0=";
           ldflags = [
             "-s" "-w"
-            "-X github.com/akira-toriyama/pare/internal/version.Version=${version}"
-            "-X github.com/akira-toriyama/pare/internal/version.Commit=${rev}"
+            "-X github.com/akira-toriyama/pare/v2/internal/version.Version=${version}"
+            "-X github.com/akira-toriyama/pare/v2/internal/version.Commit=${rev}"
           ];
           subPackages = [ "cmd/pare" ];
           meta = with pkgs.lib; {

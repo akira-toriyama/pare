@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -104,6 +105,15 @@ func buildRunner(dir, commit string) (string, error) {
 		return "", err
 	}
 	if _, err := command(dir, "tar", "-xf", tar); err != nil {
+		return "", err
+	}
+	// The runner imports budget by the module path of this tree. The go.mod of a commit
+	// from before a new major version names another path.
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "", errors.New("this binary holds no build information, so its module path is not known")
+	}
+	if _, err := command(dir, "go", "mod", "edit", "-module="+info.Main.Path); err != nil {
 		return "", err
 	}
 	if err := os.WriteFile(filepath.Join(src, "main.go"), runnerSource, 0o644); err != nil {

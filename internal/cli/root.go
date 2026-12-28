@@ -10,8 +10,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/akira-toriyama/pare/internal/budget"
-	"github.com/akira-toriyama/pare/internal/version"
+	"github.com/akira-toriyama/pare/v2/internal/budget"
+	"github.com/akira-toriyama/pare/v2/internal/version"
 	"github.com/spf13/cobra"
 )
 
