@@ -3,10 +3,10 @@
 # TTY. Mirrors these checks of CI: build.yml → shared go-ci reusable (module
 # hygiene / build / vet / race-test / lint), plus docs guard, smoke, govulncheck.
 # It does not run Vale, which CI runs on the Markdown files: after a change to
-# one, run `vale .` too.
+# one, run `vale .` too. Like CI, it leaves GOTOOLCHAIN unset so go honors
+# go.mod's `toolchain` line.
 set -eu
 cd "$(dirname "$0")/.."
-export GOTOOLCHAIN=local
 
 echo "→ module hygiene (go mod tidy -diff + verify)"
 go mod tidy -diff

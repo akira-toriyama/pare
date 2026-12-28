@@ -15,14 +15,13 @@ permissions:
 
 jobs:
   # Shared Go CI core (build / vet / race-test / module-hygiene / golangci-lint v2),
-  # SHA-pinned once in the hub. go.mod is floor-only (no `toolchain` line), so
-  # gotoolchain: local installs the floor and stops a mid-run download. coverage
-  # keeps pare's informational func summary.
+  # SHA-pinned once in the hub. go.mod carries a `toolchain` line, so GOTOOLCHAIN
+  # stays unset: setup-go reads go.mod and pins that toolchain. coverage keeps
+  # pare's informational func summary.
   ci:
     uses: akira-toriyama/.github/.github/workflows/go-ci.yml@v2
     with:
       go-version-file: go.mod
-      gotoolchain: local
       coverage: true
       deadcode: true
 
@@ -48,8 +47,6 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
-    env:
-      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,8 +72,8 @@ jobs:
       # it. 1x ends the shrinking after one run. The price is that a failing input
       # stays as long as it was found.
       #
-      # The bound is a number of runs because the go 1.25 of go.mod can fail a green
-      # -fuzztime 30s with "context deadline exceeded" (go.dev/issue/75804).
+      # The bound is a number of runs, so every CI run fuzzes the same amount: a
+      # slower runner takes longer and does not fuzz less.
       - name: fuzz budget core (300,000 runs per target)
         if: runner.os == 'Linux'
         run: |

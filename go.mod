@@ -1,9 +1,13 @@
 module github.com/akira-toriyama/pare
 
-// Floor pinned to a patched 1.25.x: go-version-file drives CI/release to build
-// with exactly this toolchain, so the shipped binary carries current stdlib
-// security fixes (govulncheck -mode binary enforces this in CI — bump on a red).
-go 1.25.11
+// Floor is a supported minor (never an EOL pin); `toolchain` names the build
+// toolchain. CI leaves GOTOOLCHAIN unset so setup-go reads this file, honors the
+// `toolchain` line and pins it; a job-level GOTOOLCHAIN=local up front would make
+// setup-go skip the toolchain line and install the bare floor instead. When
+// govulncheck fails on the standard library, raise `toolchain`.
+go 1.27
+
+toolchain go1.27.5
 
 require github.com/spf13/cobra v1.10.2
 
