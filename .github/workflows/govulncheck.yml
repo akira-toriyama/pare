@@ -25,5 +25,4 @@ jobs:
     uses: akira-toriyama/.github/.github/workflows/go-vuln.yml@v2
     with:
       go-version-file: go.mod
-      gotoolchain: local
       binary-path: ./cmd/pare
