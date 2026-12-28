@@ -11,7 +11,7 @@ exit code）の契約は `pare --help` である。[README.md](README.md) は、
 - `internal/budget` — **純粋な** core（I/O なし、global なし）。切り詰めのロジックはすべてここにあり、直接 unit test
   する。この package に I/O を足さない。
 - `internal/cli` — cobra の adapter: flag、stdin/stdout、exit code の契約。
-- `internal/version` — build の identity（ldflags で注入、VCS に fallback）。
+- `internal/version` — build の identity（ldflags で注入し、無ければ Go が binary に埋めた module の版か VCS の stamp）。
 - `internal/budgetdiff` — 2 つの commit の `internal/budget` を、同じ乱数の log で比べる道具。手で打つもので、CI は
   動かさない。使い方は docs/algorithm.md の「Comparing two versions」。
 
@@ -33,10 +33,9 @@ exit code）の契約は `pare --help` である。[README.md](README.md) は、
 
 ## release
 
-次の tag を `glyph bump --since-tag` で計算し（最後の tag より後に merge された PR の、個々の commit に対する gitmoji の
-判定）、`vX.Y.Z` の tag を付けて push する。すると `.github/workflows/release.yml` が、`glyph notes` で notes を作り、
-GoReleaser を実行する（binary、checksum、Homebrew cask、build provenance attestation）。Homebrew cask の push には secret の
-`HOMEBREW_TAP_DEPLOY_KEY` が要る。無くても release は成功し、cask だけを飛ばす。
+release は、`main` への push のたびに `release.yml` が作り直す draft を公開すること。人間が承認するまで公開しない。
+**tag を手で push しない。** tag は、公開のときに GitHub が作る。確かめ方と公開の手順の正本は、hub の
+[docs/go-release.md](https://github.com/akira-toriyama/.github/blob/main/docs/go-release.md)。
 
 ## task の管理
 
@@ -47,4 +46,4 @@ GoReleaser を実行する（binary、checksum、Homebrew cask、build provenanc
 header に `Canonical standard file managed by fleet-sync` とあるファイルは、org の `.github` repo が配り、次の実行で
 上書きされる。そこにある正本を編集する。正式な一覧は、`.github/.github/workflows/fleet-sync.yml` の `MANIFEST=` の行で
 ある。ここには写さない。写した一覧は古くなるからである（ここにあった一覧もそうなった）。`build.yml`、`release.yml`、
-`govulncheck.yml` は fleet の header を持たない。本当にこの repo だけの、編集してよい workflow である。
+`update-tap.yml`、`govulncheck.yml` は fleet の header を持たない。本当にこの repo だけの、編集してよい workflow である。
