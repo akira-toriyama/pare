@@ -8,7 +8,7 @@ package main
 import (
 	"os"
 
-	"github.com/akira-toriyama/pare/internal/cli"
+	"github.com/akira-toriyama/pare/v2/internal/cli"
 )
 
 func main() {

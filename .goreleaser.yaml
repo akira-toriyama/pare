@@ -17,9 +17,9 @@ builds:
     mod_timestamp: "{{ .CommitTimestamp }}"
     ldflags:
       - -s -w
-      - -X github.com/akira-toriyama/pare/internal/version.Version={{ .Version }}
-      - -X github.com/akira-toriyama/pare/internal/version.Commit={{ .FullCommit }}
-      - -X github.com/akira-toriyama/pare/internal/version.Date={{ .CommitDate }}
+      - -X github.com/akira-toriyama/pare/v2/internal/version.Version={{ .Version }}
+      - -X github.com/akira-toriyama/pare/v2/internal/version.Commit={{ .FullCommit }}
+      - -X github.com/akira-toriyama/pare/v2/internal/version.Date={{ .CommitDate }}
     goos: [linux, darwin]
     goarch: [amd64, arm64]
 

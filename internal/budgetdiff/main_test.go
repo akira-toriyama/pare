@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/akira-toriyama/pare/internal/budget"
+	"github.com/akira-toriyama/pare/v2/internal/budget"
 )
 
 func TestKinds_GenerateTheSameLogsOnEveryRun(t *testing.T) {

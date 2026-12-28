@@ -1,4 +1,4 @@
-module github.com/akira-toriyama/pare
+module github.com/akira-toriyama/pare/v2
 
 // Floor is a supported minor (never an EOL pin); `toolchain` names the build
 // toolchain. CI leaves GOTOOLCHAIN unset so setup-go reads this file, honors the

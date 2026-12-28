@@ -14,7 +14,7 @@ import (
 	"os"
 	"regexp"
 
-	"github.com/akira-toriyama/pare/internal/budget"
+	"github.com/akira-toriyama/pare/v2/internal/budget"
 )
 
 func main() {
