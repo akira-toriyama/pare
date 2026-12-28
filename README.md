@@ -45,8 +45,10 @@ go install github.com/akira-toriyama/pare/v2/cmd/pare@latest
 nix run github:akira-toriyama/pare
 ```
 
-Prebuilt binaries and checksums for every release are on the
-[Releases](https://github.com/akira-toriyama/pare/releases) page.
+Each [release](https://github.com/akira-toriyama/pare/releases) has archives for
+Linux and macOS (amd64 and arm64) and `checksums.txt`. To check that an archive
+was built by a workflow of this repository, run
+`gh attestation verify <archive> --repo akira-toriyama/pare`.
 
 ## Quickstart
 
