@@ -3,7 +3,7 @@ name: release
 # The rolling draft of the next release. A push to main makes glyph walk the
 # commits since the last v* tag, compute the next version from their sigils, and
 # write one DRAFT release: its title, its notes and the footer below. glyph builds
-# nothing. The job after it builds prq at that version and attaches the files to
+# nothing. The job after it builds pare at that version and attaches the files to
 # the draft. What it builds and checks, and how to publish the draft:
 # https://github.com/akira-toriyama/.github/blob/main/docs/go-release.md
 #
@@ -42,13 +42,13 @@ jobs:
         ## Install
 
         ```sh
-        brew install akira-toriyama/tap/prq
+        brew install akira-toriyama/tap/pare
         ```
 
         Or take the archive for your system from the assets below: Linux or macOS, amd64 or arm64. To check that a workflow of this repository built it:
 
         ```sh
-        gh attestation verify <archive> --repo akira-toriyama/prq
+        gh attestation verify <archive> --repo akira-toriyama/pare
         ```
 
   assets:
