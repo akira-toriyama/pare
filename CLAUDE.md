@@ -33,7 +33,7 @@ exit code）の契約は `pare --help` である。[README.md](README.md) は、
 
 ## release
 
-release は、`main` への push のたびに `release.yml` が作り直す draft を公開すること。人間が承認するまで公開しない。
+release は、`main` への push のたびに `release.yml` が作り直す draft を公開すること。
 **tag を手で push しない。** tag は、公開のときに GitHub が作る。確かめ方と公開の手順の正本は、hub の
 [docs/go-release.md](https://github.com/akira-toriyama/.github/blob/main/docs/go-release.md)。
 
